@@ -2,7 +2,7 @@
 // with the recorded music and effects beside it in dist/audio/.
 //   node build.mjs             the page, its audio folder, and the hosted-site files (manifest, icons, sw.js)
 //   node build.mjs --offline   also writes dist/afterglow-arcade.html, one file with the audio inside
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,13 +11,15 @@ const root = dirname(fileURLToPath(import.meta.url));
 const src = (...p) => join(root, 'src', ...p);
 const read = (...p) => readFileSync(src(...p), 'utf8');
 
-// load order matters: core first, shell last
+// load order matters: core first, shell last. Games appear in the arcade in this order.
 const scripts = [
-  'js/core.js', 'js/input.js', 'js/audio.js', 'js/gfx.js',
+  'js/core.js', 'js/input.js', 'js/audio.js', 'js/gfx.js', 'js/gl3d.js',
   'js/games/lumen-siege.js', 'js/games/deepwatch.js', 'js/games/torrent-run.js',
   'js/games/sparkrunner.js', 'js/games/redline-dusk.js', 'js/games/emberkeep.js',
+  'js/games/comet-lancer.js', 'js/games/prism-drop.js',
+  'js/games/brinebound.js', 'js/games/apex-drift.js', 'js/games/skyline-dash.js',
   'js/shell.js'
-];
+].filter(f => existsSync(src(f)));
 
 let css = read('arcade.css').replace(/url\(FONT:([\w-]+)\)/g, (_, name) =>
   'url(data:font/woff2;base64,' + readFileSync(src('fonts', name + '.woff2')).toString('base64') + ')');
