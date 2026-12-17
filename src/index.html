@@ -5,6 +5,9 @@
 <title>Afterglow Arcade</title>
 <meta name="claude:search" content="Afterglow Arcade is a full-screen arcade of six original neon games with recorded music and sound effects, grouped by era. Volume 1, early console era: Lumen Siege (formation shooter), Deepwatch (submarine rescue shooter with an oxygen gauge) and Torrent Run (river-run jet shooter with fuel pickups). Volume 2, 16-bit era: Sparkrunner (side-scrolling platformer), Redline Dusk (checkpoint road racer) and Emberkeep (top-down dungeon action). Built for an Xbox-style controller with rumble, shows Xbox button prompts, has music and sound switches in the pause menu, saves best scores, and can save an offline copy.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#05030f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
 <style data-app>
 /*CSS*/
 </style>
@@ -43,6 +46,7 @@
           <button type="button" class="hint" id="btn-settings"><span class="glyph" data-pad="Y" data-keys="O"></span>Settings</button>
           <button type="button" class="hint" id="btn-fs"><span class="glyph wide" data-pad="View" data-keys="F"></span><span id="fs-label">Full screen</span></button>
           <button type="button" class="hint" id="btn-offline" hidden><span class="glyph" data-pad="X" data-keys="L"></span>Save offline copy</button>
+          <button type="button" class="hint" id="btn-install" hidden><span class="glyph wide" data-pad="Tap" data-keys="Click"></span>Install app</button>
         </footer>
       </section>
 
@@ -91,6 +95,7 @@
             <button type="button" data-nav data-set="autofs"><span>Full screen when a game starts</span><span class="val" id="set-autofs"></span></button>
             <button type="button" data-nav data-set="fs"><span>Full screen now</span><span class="val" id="set-fs"></span></button>
             <button type="button" data-nav data-set="offline" id="set-offline-row" hidden><span>Save offline copy</span><span class="val">One file with the music inside</span></button>
+            <button type="button" data-nav data-set="install" id="set-install-row" hidden><span>Install as an app</span><span class="val">Launches full screen, plays offline</span></button>
             <button type="button" data-nav data-set="reset"><span>Clear best scores</span><span class="val" id="set-reset"></span></button>
             <button type="button" data-nav data-act="close">Done</button>
           </div>

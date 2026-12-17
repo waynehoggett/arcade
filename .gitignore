@@ -1,2 +1,5 @@
-dist/audio/
-dist/afterglow-arcade.html
+node_modules/
+.wrangler/
+# dist/ is build output; only the page itself is kept in git
+dist/*
+!dist/index.html

@@ -1,0 +1,8 @@
+// Cloudflare Workers config: the arcade is served as static files from dist/ (built by `node build.mjs`).
+{
+  "name": "afterglow-arcade",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}

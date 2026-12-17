@@ -1,8 +1,9 @@
 // Assembles src/ into dist/: index.html (styles, fonts and scripts inlined, nothing minified)
 // with the recorded music and effects beside it in dist/audio/.
-//   node build.mjs             the page plus its audio folder
+//   node build.mjs             the page, its audio folder, and the hosted-site files (manifest, icons, sw.js)
 //   node build.mjs --offline   also writes dist/afterglow-arcade.html, one file with the audio inside
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,6 +38,19 @@ const tracks = readdirSync(src('audio')).filter(f => f.endsWith('.mp3')).sort();
 let bytes = 0;
 for (const f of tracks) { copyFileSync(src('audio', f), join(root, 'dist', 'audio', f)); bytes += readFileSync(src('audio', f)).length; }
 console.log('dist/audio/', tracks.length + ' files, ' + (bytes / 1048576).toFixed(1) + ' MB');
+
+// hosted site: app manifest, icons, and a service worker that saves every file for offline play
+const icons = readdirSync(src('site', 'icons')).filter(f => f.endsWith('.png')).sort();
+mkdirSync(join(root, 'dist', 'icons'), { recursive: true });
+for (const f of icons) copyFileSync(src('site', 'icons', f), join(root, 'dist', 'icons', f));
+copyFileSync(src('site', 'manifest.webmanifest'), join(root, 'dist', 'manifest.webmanifest'));
+const files = ['./', 'manifest.webmanifest', ...icons.map(f => 'icons/' + f), ...tracks.map(f => 'audio/' + f)];
+const hash = createHash('sha256').update(html).update(read('site', 'sw.js')).update(read('site', 'manifest.webmanifest'));
+for (const f of tracks) hash.update(readFileSync(src('audio', f)));
+for (const f of icons) hash.update(readFileSync(src('site', 'icons', f)));
+const version = hash.digest('hex').slice(0, 12);
+writeFileSync(join(root, 'dist', 'sw.js'), read('site', 'sw.js').replace('__VERSION__', version).replace('__FILES__', JSON.stringify(files)));
+console.log('dist/sw.js', 'version ' + version + ', ' + files.length + ' files saved for offline');
 
 if (process.argv.includes('--offline')) {
   // the same single file the in-page "Save offline copy" button produces

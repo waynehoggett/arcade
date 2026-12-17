@@ -40,6 +40,13 @@ The pause menu has **Music** and **Sound effects** switches; Settings adds separ
 (Off, Light, Full), glow, screen shake and full-screen options. Rumble uses the Gamepad API's dual-rumble effect.
 Best scores and settings are kept in the browser's local storage.
 
+## Hosting
+
+`wrangler.jsonc` serves `dist/` as static files on Cloudflare Workers (build command `node build.mjs`, deploy
+command `npx wrangler deploy`). On its own URL the arcade registers `sw.js`, which saves the page, audio and icons
+on first visit so later visits work with no connection, and `manifest.webmanifest` lets the browser install it as
+an app that launches full screen. Neither is used inside a frame or from a saved file.
+
 ## Sound
 
 Music (one looping track per game plus the arcade screen) and the larger effects are MP3s in `src/audio/`,
@@ -63,6 +70,7 @@ src/
   js/input.js           keyboard + controller actions, rumble
   js/audio.js           recorded music on two cross-fading decks, sampled and synthesised effects
   audio/*.mp3           music tracks and the larger effects
+  site/                 hosted-site extras: service worker, app manifest, icons
   js/gfx.js             canvas scaling, bloom, shake, particles, HUD helpers
   js/shell.js           arcade screen, attract mode, pause, settings, full screen, offline copy
   js/games/*.js         one file per game; each registers itself with AG.games

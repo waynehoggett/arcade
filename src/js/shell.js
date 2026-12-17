@@ -201,6 +201,7 @@
   function openSettings() {
     const parent = modal;
     $('set-offline-row').hidden = !canSaveOffline();
+    refreshInstall();
     resetArmed = 0;
     renderSettings();
     openModal('settings', () => { AG.saveSettings(); closeModal(false); }, parent);
@@ -241,6 +242,7 @@
     else if (key === 'autofs') { s.autofs = s.autofs === false; sfx.move(); }
     else if (key === 'fs') { toggleFullscreen(); sfx.move(); }
     else if (key === 'offline') { if (pressed) saveOffline(); }
+    else if (key === 'install') { if (pressed) installApp(); }
     else if (key === 'reset') {
       if (!pressed) return;
       if (resetArmed) { AG.scores.reset(); resetArmed = 0; refreshScores(); toast('Best scores cleared'); sfx.back(); }
@@ -314,6 +316,26 @@
     }
     saving = false;
   }
+  /* ---------- the hosted site: saved on this device by a service worker, installable as an app ---------- */
+  let framed = true;
+  try { framed = window.top !== window; } catch (e) { framed = true; }
+  const HOSTED = !OFFLINE_COPY && !framed && !inArtifact() && /^https?:$/.test(location.protocol) && 'serviceWorker' in navigator;
+  let swReady = false, installEvt = null;
+  const installedApp = () => !!window.matchMedia && matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
+  function refreshInstall() { const on = !!installEvt && !installedApp(); $('btn-install').hidden = !on; $('set-install-row').hidden = !on; }
+  function installApp() {
+    const tap = () => toast('Tap Install app on the screen to add the arcade to this device');
+    if (!installEvt) return;
+    try { const p = installEvt.prompt(); if (p && p.catch) p.catch(tap); } catch (e) { tap(); }
+  }
+  if (HOSTED) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+    navigator.serviceWorker.ready.then(() => { swReady = true; refreshChips(); }).catch(() => {});
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) toast('An update has been saved. It loads the next time you open the arcade.'); });
+    addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; refreshInstall(); });
+    addEventListener('appinstalled', () => { installEvt = null; refreshInstall(); toast('Installed. Open Afterglow Arcade from your apps and it launches full screen.'); });
+  }
   if (inArtifact()) {
     window.claude.use('downloads').then(d => { downloads = d || null; $('btn-offline').hidden = !canSaveOffline(); }).catch(() => {});
   }
@@ -327,7 +349,10 @@
     else if (input.pad) { pad.textContent = 'Controller connected' + (input.canRumble() ? ' \u00b7 rumble ready' : ''); pad.classList.add('on'); }
     else pad.textContent = 'Press a button on your controller';
     const net = $('chip-net');
-    net.textContent = OFFLINE_COPY ? 'Offline copy' : (navigator.onLine === false ? 'No connection \u00b7 still playable' : 'Offline ready');
+    const cut = navigator.onLine === false;
+    net.textContent = OFFLINE_COPY ? 'Offline copy'
+      : HOSTED ? (swReady ? (cut ? 'No connection \u00b7 playing from this device' : 'Offline ready') : 'Saving for offline play\u2026')
+      : (cut ? 'No connection \u00b7 still playable' : 'Offline ready');
     const muted = AG.settings.musicOn === false && AG.settings.sfxOn === false;
     $('chip-sound').hidden = !audio.locked || muted;
   }
@@ -394,6 +419,8 @@
   $('btn-fs').addEventListener('click', toggleFullscreen);
   $('btn-offline').addEventListener('click', saveOffline);
   $('btn-offline').hidden = !canSaveOffline();
+  $('btn-install').addEventListener('click', installApp);
+  refreshInstall();
   if (document.fonts && document.fonts.load) { document.fonts.load('800 40px Unbounded'); document.fonts.load('700 20px "Chakra Petch"'); document.fonts.load('500 20px "Chakra Petch"'); }
   select(0, true);
   refreshChips();
