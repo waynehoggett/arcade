@@ -32,10 +32,13 @@
   }
   function applyVolumes() {
     if (!ctx) return;
-    const s = AG.settings.sfx / 10, m = AG.settings.music / 10;
-    sfxBus.gain.setTargetAtTime(s * s * 0.9, ctx.currentTime, 0.02);
-    musBus.gain.setTargetAtTime(m * m * 0.55, ctx.currentTime, 0.05);
+    const s = sfxLevel(), m = musicLevel();
+    sfxBus.gain.setTargetAtTime(s * 0.9, ctx.currentTime, 0.02);
+    musBus.gain.setTargetAtTime(m * 0.55, ctx.currentTime, 0.05);
   }
+  // 0..1 loudness from the settings: an on/off switch and a 0-10 volume each
+  function sfxLevel() { const v = AG.settings.sfx / 10; return AG.settings.sfxOn === false ? 0 : v * v; }
+  function musicLevel() { const v = AG.settings.music / 10; return AG.settings.musicOn === false ? 0 : v * v; }
   const live = () => ctx && ctx.state === 'running';
 
   const audio = AG.audio = {
@@ -43,8 +46,9 @@
     unlock() {
       if (!ensure()) return;
       if (ctx.state !== 'running') ctx.resume().then(() => { if (audio.onUnlock) audio.onUnlock(); }).catch(() => {});
+      music.resume();
     },
-    suspend() { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); },
+    suspend() { if (ctx && ctx.state === 'running') ctx.suspend().catch(() => {}); music.hold(); },
     applyVolumes,
     onUnlock: null,
 
@@ -91,7 +95,36 @@
     } else node.connect(sfxBus);
   }
 
-  /* ---- shared effects, so the three games sound like one cabinet ---- */
+  /* ---- recorded effects and music ----
+     Files in audio/ (made with ElevenLabs). The offline copy carries them inline as window.AG_AUDIO.
+     Everything still works without them: effects fall back to the synth, music to the sequencer below. */
+  const MUSIC_FILES = ['menu', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember'];
+  const SAMPLES = { boom: 'sfx-boom', bigBoom: 'sfx-bigboom', power: 'sfx-power', clear: 'sfx-clear', over: 'sfx-over' };
+  const src = name => (window.AG_AUDIO && window.AG_AUDIO[name]) || ('audio/' + name + '.mp3');
+  audio.files = MUSIC_FILES.concat(Object.values(SAMPLES));
+  const pools = {};
+  function pool(key) {
+    let p = pools[key];
+    if (!p) {
+      p = pools[key] = { els: [], i: 0, bad: false };
+      for (let i = 0; i < 3; i++) { const a = new Audio(); a.preload = 'auto'; a.addEventListener('error', () => { p.bad = true; }); a.src = src(SAMPLES[key]); p.els.push(a); }
+    }
+    return p;
+  }
+  /* play a recorded effect; false means it is not available and the caller should synthesise instead */
+  function sample(key, vol, ui) {
+    if (!AG.audioFiles) return false;
+    if (AG.demo && !ui) return true;
+    const level = sfxLevel(), p = pool(key);
+    if (p.bad) return false;
+    if (!level) return true;
+    const a = p.els[p.i = (p.i + 1) % p.els.length];
+    try { a.currentTime = 0; a.volume = clamp(vol * level, 0, 1); const pr = a.play(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { return false; }
+    return true;
+  }
+  audio.preload = () => { if (AG.audioFiles) for (const k in SAMPLES) pool(k); };
+
+  /* ---- shared effects, so every game sounds like one cabinet ---- */
   const T = o => audio.tone(o), N = o => audio.noise(o);
   AG.sfx = {
     move() { T({ ui: 1, type: 'triangle', f: 660, f2: 880, dur: 0.05, vol: 0.12 }); },
@@ -101,16 +134,26 @@
     shoot(pan) { T({ type: 'sawtooth', f: 1500, f2: 260, dur: 0.11, vol: 0.13, pan }); },
     shootSoft(pan) { T({ type: 'triangle', f: 900, f2: 200, dur: 0.12, vol: 0.16, pan }); N({ type: 'highpass', f: 3000, dur: 0.05, vol: 0.06, pan }); },
     hit(pan) { T({ type: 'square', f: 300, f2: 90, dur: 0.08, vol: 0.14, pan }); N({ f: 2200, f2: 500, dur: 0.07, vol: 0.12, pan }); },
-    boom(pan) { N({ f: 2400, f2: 120, dur: 0.32, vol: 0.34, pan }); T({ type: 'sine', f: 160, f2: 40, dur: 0.28, vol: 0.3, pan }); },
-    bigBoom() { N({ f: 3200, f2: 60, dur: 0.9, vol: 0.5 }); T({ type: 'sine', f: 120, f2: 28, dur: 0.8, vol: 0.5 }); T({ type: 'sawtooth', f: 220, f2: 30, dur: 0.5, vol: 0.18 }); },
+    boom(pan) { const s = sample('boom', 0.55); N({ f: 2400, f2: 120, dur: 0.32, vol: s ? 0.2 : 0.34, pan }); T({ type: 'sine', f: 160, f2: 40, dur: 0.28, vol: s ? 0.2 : 0.3, pan }); },
+    bigBoom() { const s = sample('bigBoom', 0.9); N({ f: 3200, f2: 60, dur: 0.9, vol: s ? 0.3 : 0.5 }); T({ type: 'sine', f: 120, f2: 28, dur: 0.8, vol: s ? 0.35 : 0.5 }); if (!s) T({ type: 'sawtooth', f: 220, f2: 30, dur: 0.5, vol: 0.18 }); },
     pickup() { T({ type: 'triangle', f: 660, dur: 0.07, vol: 0.18 }); T({ type: 'triangle', f: 990, dur: 0.1, vol: 0.18, delay: 0.06 }); },
-    power() { [0, 5, 9, 12, 17].forEach((s, i) => T({ type: 'square', f: 440 * Math.pow(2, s / 12), dur: 0.1, vol: 0.12, delay: i * 0.045 })); },
+    power() { if (sample('power', 0.6)) return; [0, 5, 9, 12, 17].forEach((s, i) => T({ type: 'square', f: 440 * Math.pow(2, s / 12), dur: 0.1, vol: 0.12, delay: i * 0.045 })); },
     extra() { [0, 7, 12, 19, 24].forEach((s, i) => T({ type: 'triangle', f: 523 * Math.pow(2, s / 12), dur: 0.16, vol: 0.18, delay: i * 0.08 })); },
     alarm() { T({ type: 'square', f: 880, dur: 0.09, vol: 0.12 }); T({ type: 'square', f: 660, dur: 0.09, vol: 0.12, delay: 0.11 }); },
     tick(f) { T({ type: 'triangle', f: f || 1200, dur: 0.04, vol: 0.1 }); },
-    clear() { [0, 4, 7, 12, 16, 19].forEach((s, i) => T({ type: 'square', f: 330 * Math.pow(2, s / 12), dur: 0.13, vol: 0.12, delay: i * 0.06 })); },
-    over() { [12, 8, 5, 0, -4].forEach((s, i) => T({ ui: 1, type: 'sawtooth', f: 220 * Math.pow(2, s / 12), f2: 200 * Math.pow(2, (s - 1) / 12), dur: 0.3, vol: 0.14, delay: i * 0.2 })); },
-    splash() { N({ type: 'bandpass', f: 900, f2: 2600, q: 0.7, dur: 0.3, vol: 0.2 }); }
+    clear() { if (sample('clear', 0.7)) return; [0, 4, 7, 12, 16, 19].forEach((s, i) => T({ type: 'square', f: 330 * Math.pow(2, s / 12), dur: 0.13, vol: 0.12, delay: i * 0.06 })); },
+    over() { if (sample('over', 0.8, true)) return; [12, 8, 5, 0, -4].forEach((s, i) => T({ ui: 1, type: 'sawtooth', f: 220 * Math.pow(2, s / 12), f2: 200 * Math.pow(2, (s - 1) / 12), dur: 0.3, vol: 0.14, delay: i * 0.2 })); },
+    splash() { N({ type: 'bandpass', f: 900, f2: 2600, q: 0.7, dur: 0.3, vol: 0.2 }); },
+    jump() { T({ type: 'square', f: 300, f2: 720, dur: 0.13, vol: 0.12 }); },
+    land() { N({ f: 700, f2: 200, dur: 0.07, vol: 0.14 }); },
+    dash() { N({ type: 'bandpass', f: 600, f2: 3200, q: 1.2, dur: 0.18, vol: 0.2 }); },
+    coin(step) { T({ type: 'triangle', f: 880 * Math.pow(2, (step || 0) / 12), dur: 0.06, vol: 0.14 }); T({ type: 'triangle', f: 1320 * Math.pow(2, (step || 0) / 12), dur: 0.1, vol: 0.14, delay: 0.05 }); },
+    stomp() { T({ type: 'square', f: 240, f2: 520, dur: 0.09, vol: 0.16 }); N({ f: 1800, f2: 400, dur: 0.08, vol: 0.14 }); },
+    hurt() { T({ type: 'sawtooth', f: 420, f2: 110, dur: 0.26, vol: 0.2 }); N({ f: 1500, f2: 300, dur: 0.2, vol: 0.2 }); },
+    slash() { N({ type: 'bandpass', f: 2600, f2: 700, q: 1.4, dur: 0.11, vol: 0.2 }); },
+    skid() { N({ type: 'bandpass', f: 1900, f2: 1500, q: 5, dur: 0.12, vol: 0.09 }); },
+    bump() { T({ type: 'square', f: 150, f2: 60, dur: 0.16, vol: 0.24 }); N({ f: 1200, f2: 200, dur: 0.18, vol: 0.26 }); },
+    spring() { T({ type: 'triangle', f: 260, f2: 1100, dur: 0.22, vol: 0.18 }); }
   };
 
   /* ---- music: a 16-step sequencer playing a four-bar chord loop ----
@@ -141,6 +184,9 @@
       pad: 0.05, bassVol: 0.22, arpVol: 0.065, arpType: 'sawtooth', arpOct: 12, cutoff: 1800
     }
   };
+  TRACKS.spark = Object.assign({}, TRACKS.lumen, { bpm: 140, key: 60, chords: [[0, 4, 7, 12], [5, 9, 12, 16], [-3, 0, 4, 9], [-5, -1, 2, 7]], bass: 'x..xx.x.x..xx.xx', arpType: 'triangle' });
+  TRACKS.dusk = Object.assign({}, TRACKS.torrent, { bpm: 150, key: 55, chords: [[0, 3, 7, 10], [-2, 2, 5, 10], [-4, 0, 3, 8], [-5, -1, 2, 7]] });
+  TRACKS.ember = Object.assign({}, TRACKS.lumen, { bpm: 124, key: 50, chords: [[0, 3, 7, 12], [-2, 2, 5, 10], [-4, 0, 3, 8], [-5, -2, 2, 7]], bass: 'x.xxx.x.x.xxx.x.', arpType: 'sawtooth', pad: 0.09 });
   const hz = m => 440 * Math.pow(2, (m - 69) / 12);
 
   const music = audio.music = { id: null, rate: 1, _timer: 0, _step: 0, _next: 0 };
@@ -208,8 +254,8 @@
     }
   }
   function pump() {
-    if (!live() || !music.id) return;
-    const tr = TRACKS[music.id];
+    if (!live() || !music.id || !music.synth) return;
+    const tr = TRACKS[music.id] || TRACKS.menu;
     if (music._next < ctx.currentTime - 0.3) music._next = ctx.currentTime + 0.05;   // resumed after a pause
     while (music._next < ctx.currentTime + 0.14) {
       const stepDur = 60 / (tr.bpm * music.rate) / 4;
@@ -217,14 +263,75 @@
       music._step++; music._next += stepDur;
     }
   }
+
+  /* Two decks so a track can cross-fade into itself at the loop point and into the next track on a change. */
+  const decks = [], failed = {};
+  let cur = 0, held = false;
+  function deck(i) {
+    if (!decks[i]) {
+      const el = new Audio(); el.preload = 'auto';
+      const d = decks[i] = { el, gain: 0, target: 0, id: null, speed: 2.5 };
+      el.addEventListener('error', () => { if (d.id) { failed[d.id] = true; if (music.id === d.id) music.synth = true; } });
+    }
+    return decks[i];
+  }
+  deck(0); deck(1);
+  function start(d, id, fadeSpeed) {
+    if (d.id !== id || !d.el.src) { d.id = id; d.el.src = src(id); }
+    try { d.el.currentTime = 0; } catch (e) { /* not seekable yet */ }
+    d.target = 1; d.speed = fadeSpeed;
+    if (!held) { const p = d.el.play(); if (p && p.catch) p.catch(() => {}); }
+  }
+  function tick() {
+    pump();
+    const level = musicLevel() * 0.75 * music.duck;
+    for (let i = 0; i < decks.length; i++) {
+      const d = decks[i];
+      if (d.gain !== d.target) d.gain = d.gain < d.target ? Math.min(d.target, d.gain + d.speed * 0.05) : Math.max(d.target, d.gain - d.speed * 0.05);
+      d.el.volume = clamp(d.gain * level, 0, 1);
+      if (d.gain === 0 && d.target === 0 && !d.el.paused) d.el.pause();
+      if (!d.el.paused && Math.abs(d.el.playbackRate - music.rate) > 0.01) d.el.playbackRate = music.rate;
+    }
+    // loop: bring the same track in on the other deck just before this one ends
+    const d = decks[cur];
+    if (d && d.target === 1 && d.el.duration && d.el.currentTime > d.el.duration - 2.6 && !music.synth && music.id === d.id) {
+      d.target = 0; d.speed = 0.42;
+      cur = 1 - cur; start(deck(cur), music.id, 0.42);
+    }
+    // the racer's engine note fades unless the game keeps asking for it
+    if (engine && ctx && performance.now() - engine.t > 160) engine.gain.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+  }
+  music.duck = 1;
   music.play = function (id) {
     if (music.id === id) return;
     music.id = id; music.rate = 1; music._step = 0;
-    if (ctx) {
-      music._next = ctx.currentTime + 0.12;
-      audio._delay.delayTime.setTargetAtTime(60 / TRACKS[id].bpm * 0.75, ctx.currentTime, 0.05);
-    }
-    if (!music._timer) music._timer = setInterval(pump, 28);
+    if (ctx) music._next = ctx.currentTime + 0.12;
+    if (!music._timer) music._timer = setInterval(tick, 50);
+    music.synth = !AG.audioFiles || !!failed[id] || MUSIC_FILES.indexOf(id) < 0;
+    for (const d of decks) { d.target = 0; d.speed = 2.5; }
+    if (!music.synth) { cur = 1 - cur; start(deck(cur), id, 2); }
   };
-  music.stop = function () { music.id = null; };
+  music.stop = function () { music.id = null; for (const d of decks) { d.target = 0; d.speed = 2.5; } };
+  music.hold = function () { held = true; for (const d of decks) d.el.pause(); };
+  music.resume = function () {
+    held = false;
+    for (const d of decks) if (d.target === 1 && d.el.paused) { const p = d.el.play(); if (p && p.catch) p.catch(() => {}); }
+  };
+
+  /* ---- a continuous engine note for the racer: call every frame with rev 0..1 ---- */
+  let engine = null;
+  audio.engine = function (rev, load) {
+    if (AG.demo || !live() || !sfxLevel()) return;
+    if (!engine) {
+      const o1 = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+      o1.type = 'sawtooth'; o2.type = 'square'; f.type = 'lowpass'; f.Q.value = 2; g.gain.value = 0;
+      o1.connect(f); o2.connect(f); f.connect(g); g.connect(sfxBus); o1.start(); o2.start();
+      engine = { o1, o2, f, gain: g, t: 0 };
+    }
+    const hzNow = 55 + rev * 170, t = ctx.currentTime;
+    engine.o1.frequency.setTargetAtTime(hzNow, t, 0.04); engine.o2.frequency.setTargetAtTime(hzNow * 0.5, t, 0.04);
+    engine.f.frequency.setTargetAtTime(300 + rev * 1500 + load * 700, t, 0.05);
+    engine.gain.gain.setTargetAtTime(0.05 + load * 0.05, t, 0.05);
+    engine.t = performance.now();
+  };
 })();

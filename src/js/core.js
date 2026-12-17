@@ -4,7 +4,8 @@
   const AG = window.AG = {
     W: 1920, H: 1080,      // every game draws in this 16:9 world, scaled to the screen
     games: [],             // game definitions register themselves here
-    demo: false            // true while a game is running as the menu's attract mode
+    demo: false,           // true while a game is running as the menu's attract mode
+    audioFiles: true       // recorded music and effects ship beside the page (audio/*.mp3)
   };
 
   const TAU = Math.PI * 2;
@@ -36,7 +37,7 @@
 
   /* ---- saved data (this browser only) ---- */
   const KEY = 'afterglow-arcade.v1';
-  const defaults = { music: 6, sfx: 8, rumble: 2, bloom: true, shake: true };
+  const defaults = { music: 7, sfx: 8, musicOn: true, sfxOn: true, rumble: 2, bloom: true, shake: true, autofs: true, prompts: 'xbox' };
   let data = { settings: {}, scores: {} };
   try {
     const raw = localStorage.getItem(KEY);

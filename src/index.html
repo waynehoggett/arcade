@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Afterglow Arcade</title>
-<meta name="claude:search" content="Afterglow Arcade is a full-screen arcade of original neon games in the style of early-1980s console classics: Lumen Siege (a formation shooter in the vein of alien-invader games), Deepwatch (a submarine rescue shooter with an oxygen gauge) and Torrent Run (a river-run jet shooter with fuel pickups). Pick a game with a controller, keyboard or touch and it starts straight away. It supports gamepads with rumble, saves best scores, and can save an offline copy.">
+<meta name="claude:search" content="Afterglow Arcade is a full-screen arcade of six original neon games with recorded music and sound effects, grouped by era. Volume 1, early console era: Lumen Siege (formation shooter), Deepwatch (submarine rescue shooter with an oxygen gauge) and Torrent Run (river-run jet shooter with fuel pickups). Volume 2, 16-bit era: Sparkrunner (side-scrolling platformer), Redline Dusk (checkpoint road racer) and Emberkeep (top-down dungeon action). Built for an Xbox-style controller with rumble, shows Xbox button prompts, has music and sound switches in the pause menu, saves best scores, and can save an offline copy.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style data-app>
 /*CSS*/
@@ -19,14 +19,14 @@
         <header class="topbar">
           <div class="wordmark"><b>Afterglow</b><span>Arcade</span></div>
           <div class="chips" aria-live="polite">
-            <span class="chip" id="chip-sound" hidden>Sound is off. Tap or press any key</span>
+            <span class="chip" id="chip-sound" hidden>Sound is off. Press any button</span>
             <span class="chip" id="chip-pad">Press a button on your controller</span>
             <span class="chip" id="chip-net">Offline ready</span>
           </div>
         </header>
 
         <div class="hero">
-          <p class="eyebrow"><span id="g-index">01 / 03</span><span id="g-genre">Formation shooter</span></p>
+          <p class="eyebrow"><span id="g-volume">Volume 1</span><span id="g-index">01 / 06</span><span id="g-genre">Formation shooter</span></p>
           <h1 id="g-title" data-text="Lumen Siege">Lumen Siege</h1>
           <p id="g-tagline" class="tagline"></p>
           <div class="hero-row">
@@ -39,7 +39,7 @@
         <nav id="rail" aria-label="Games"></nav>
 
         <footer class="hints">
-          <span class="hint"><span class="glyph wide" data-pad="D-pad" data-keys="Arrows"></span>Choose</span>
+          <span class="hint"><span class="glyph wide" data-pad="D-pad" data-keys="Arrows"></span>Choose game</span>
           <button type="button" class="hint" id="btn-settings"><span class="glyph" data-pad="Y" data-keys="O"></span>Settings</button>
           <button type="button" class="hint" id="btn-fs"><span class="glyph wide" data-pad="View" data-keys="F"></span><span id="fs-label">Full screen</span></button>
           <button type="button" class="hint" id="btn-offline" hidden><span class="glyph" data-pad="X" data-keys="L"></span>Save offline copy</button>
@@ -53,7 +53,9 @@
           <div class="list">
             <button type="button" data-nav data-act="resume">Resume</button>
             <button type="button" data-nav data-act="restart">Restart</button>
-            <button type="button" data-nav data-act="settings">Settings</button>
+            <button type="button" data-nav data-set="musicOn"><span>Music</span><span class="val" data-val="musicOn">On</span></button>
+            <button type="button" data-nav data-set="sfxOn"><span>Sound effects</span><span class="val" data-val="sfxOn">On</span></button>
+            <button type="button" data-nav data-act="settings">More settings</button>
             <button type="button" data-nav data-act="quit">Back to arcade</button>
           </div>
           <p class="foot"><span class="glyph" data-pad="A" data-keys="Enter"></span>Select<span class="glyph" data-pad="B" data-keys="Esc"></span>Resume</p>
@@ -78,14 +80,17 @@
         <div class="panel wide">
           <h2>Settings</h2>
           <div class="list rows">
-            <button type="button" data-nav data-set="music"><span>Music</span><span class="val" id="set-music"></span></button>
-            <button type="button" data-nav data-set="sfx"><span>Effects</span><span class="val" id="set-sfx"></span></button>
+            <button type="button" data-nav data-set="musicOn"><span>Music</span><span class="val" data-val="musicOn">On</span></button>
+            <button type="button" data-nav data-set="music"><span>Music volume</span><span class="val" id="set-music"></span></button>
+            <button type="button" data-nav data-set="sfxOn"><span>Sound effects</span><span class="val" data-val="sfxOn">On</span></button>
+            <button type="button" data-nav data-set="sfx"><span>Effects volume</span><span class="val" id="set-sfx"></span></button>
             <button type="button" data-nav data-set="rumble"><span>Rumble</span><span class="val" id="set-rumble"></span></button>
+            <button type="button" data-nav data-set="prompts"><span>Button prompts</span><span class="val" id="set-prompts"></span></button>
             <button type="button" data-nav data-set="bloom"><span>Glow</span><span class="val" id="set-bloom"></span></button>
             <button type="button" data-nav data-set="shake"><span>Screen shake</span><span class="val" id="set-shake"></span></button>
             <button type="button" data-nav data-set="autofs"><span>Full screen when a game starts</span><span class="val" id="set-autofs"></span></button>
             <button type="button" data-nav data-set="fs"><span>Full screen now</span><span class="val" id="set-fs"></span></button>
-            <button type="button" data-nav data-set="offline" id="set-offline-row" hidden><span>Save offline copy</span><span class="val">One file, plays with no connection</span></button>
+            <button type="button" data-nav data-set="offline" id="set-offline-row" hidden><span>Save offline copy</span><span class="val">One file with the music inside</span></button>
             <button type="button" data-nav data-set="reset"><span>Clear best scores</span><span class="val" id="set-reset"></span></button>
             <button type="button" data-nav data-act="close">Done</button>
           </div>

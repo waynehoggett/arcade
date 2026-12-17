@@ -1,33 +1,50 @@
 # Afterglow Arcade
 
-A full-screen arcade of original neon games in the style of early console classics, built for a controller
-(tested against the standard Xbox layout used by the ROG Ally) and playable with keyboard or touch menus.
+A full-screen arcade of original neon games, grouped by the era whose style of play they borrow. Built for a
+controller (the standard Xbox layout used by the ROG Ally), with recorded music and sound effects, rumble,
+and an offline copy. Keyboard works too.
 
-| # | Game | Style of play |
-|---|------|---------------|
-| 01 | **Lumen Siege** | Formation shooter: marching swarms, eroding barriers, power capsules |
-| 02 | **Deepwatch** | Submarine rescue: pick up crew, manage oxygen, surface to deliver |
-| 03 | **Torrent Run** | River-run shooter: fuel pontoons, floodgates, throttle for double score |
+| # | Game | Volume | Style of play |
+|---|------|--------|---------------|
+| 01 | **Lumen Siege** | 1 · early console era | Formation shooter: marching swarms, eroding barriers, power capsules |
+| 02 | **Deepwatch** | 1 | Submarine rescue: pick up crew, manage oxygen, surface to deliver |
+| 03 | **Torrent Run** | 1 | River-run shooter: fuel pontoons, floodgates, throttle for double score |
+| 04 | **Sparkrunner** | 2 · 16-bit era | Side-scrolling platformer: double jump, dash, stomp chains, a beacon at the end of each stage |
+| 05 | **Redline Dusk** | 2 | Checkpoint road racer: hills, traffic, close-pass bonuses, a clock to beat |
+| 06 | **Emberkeep** | 2 | Dungeon action: three-swing sword combo, dash, a warden every fifth chamber |
 
-Volume 2 (32-bit era: racer, anti-grav racer, 3D platformer, arena shooter) is planned next.
+Volume 3 (32-bit era: racer, anti-grav racer, 3D platformer, arena shooter) is planned next.
 
 ## Play
 
-Open `dist/index.html` in a browser. It is one self-contained file with no network requests, so it also
-works with no connection: copy it anywhere and open it.
+Run `node build.mjs`, then serve or open `dist/index.html`. The page itself makes no network requests beyond
+the audio files beside it in `dist/audio/`; if those are missing it falls back to synthesised music and effects.
+`node build.mjs --offline` also writes `dist/afterglow-arcade.html`, a single file with the audio inside, which is
+the same file the in-page **Save offline copy** button produces.
+
+On-screen prompts show Xbox buttons by default (Settings > Button prompts switches them to keyboard keys).
 
 | Action | Controller | Keyboard |
 |--------|-----------|----------|
 | Move / steer | Left stick or D-pad | Arrows or WASD |
-| Fire / confirm | A (also X, RB, RT) | Space or Z / Enter |
+| Fire / jump / sword / accelerate / confirm | A (also X, RB, RT) | Space or Z / Enter |
+| Dash / brake | B (also Y, LB, LT) | X |
 | Pause | Menu (Start) | Esc or P |
 | Back | B | Esc |
+| Next / previous game, jump between volumes | D-pad or stick left/right, up/down | Arrows |
 | Settings (arcade screen) | Y | O |
 | Full screen | View | F |
 | Save offline copy (arcade screen) | X | L |
 
-Rumble uses the Gamepad API's dual-rumble effect and can be set to Off, Light or Full in Settings.
+The pause menu has **Music** and **Sound effects** switches; Settings adds separate volumes, rumble strength
+(Off, Light, Full), glow, screen shake and full-screen options. Rumble uses the Gamepad API's dual-rumble effect.
 Best scores and settings are kept in the browser's local storage.
+
+## Sound
+
+Music (one looping track per game plus the arcade screen) and the larger effects are MP3s in `src/audio/`,
+generated with ElevenLabs. Small effects (shots, jumps, pickups, menu blips) and the racer's engine note are
+synthesised live with Web Audio, and every recorded sound has a synthesised fallback.
 
 ## Build
 
@@ -35,8 +52,8 @@ Best scores and settings are kept in the browser's local storage.
 node build.mjs
 ```
 
-This inlines `src/arcade.css`, the fonts in `src/fonts/` and the scripts in `src/js/` into `dist/index.html`.
-Nothing is minified. Edit the files under `src/` and rebuild.
+This inlines `src/arcade.css`, the fonts in `src/fonts/` and the scripts in `src/js/` into `dist/index.html`
+and copies `src/audio/` to `dist/audio/`. Nothing is minified. Edit the files under `src/` and rebuild.
 
 ```
 src/
@@ -44,13 +61,15 @@ src/
   arcade.css            menu, overlays, type
   js/core.js            namespace, helpers, saved settings and scores
   js/input.js           keyboard + controller actions, rumble
-  js/audio.js           synthesised effects and music (Web Audio, no sound files)
+  js/audio.js           recorded music on two cross-fading decks, sampled and synthesised effects
+  audio/*.mp3           music tracks and the larger effects
   js/gfx.js             canvas scaling, bloom, shake, particles, HUD helpers
   js/shell.js           arcade screen, attract mode, pause, settings, full screen, offline copy
   js/games/*.js         one file per game; each registers itself with AG.games
 ```
 
-A game is an object pushed onto `AG.games` with a `create()` that returns `{ update(dt, ctl), draw(ctx), ai(ctl), over, score }`.
+A game is an object pushed onto `AG.games` (with a `volume` number for its era) whose `create()` returns
+`{ update(dt, ctl), draw(ctx), ai(ctl, dt), over, score, summary() }`.
 `ai` drives the game when it runs as the menu's attract mode.
 
 ## Fonts
