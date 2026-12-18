@@ -1,0 +1,412 @@
+[
+  {
+    "id": "vesper",
+    "who": "announcer",
+    "text": "Vesper Patrol. Night shift over a restless city."
+  },
+  {
+    "id": "vp-b01",
+    "who": "narrator",
+    "text": "Calder Reach, nineteen hundred hours. Vesper Flight takes the night shift over Lantern Quay. Customs has flagged three freight haulers. Scan each one, and stay off the rooftops."
+  },
+  {
+    "id": "vp-r01a",
+    "who": "dispatch",
+    "text": "Vesper One, Lamplight. Flagged haulers are on your scope. Hold the scanner on each one."
+  },
+  {
+    "id": "vp-r01b",
+    "who": "wing",
+    "text": "First one's clean. Nothing in there but frozen fish."
+  },
+  {
+    "id": "vp-r01c",
+    "who": "dispatch",
+    "text": "That manifest is forged. He's running. Tether him."
+  },
+  {
+    "id": "vp-r01d",
+    "who": "wing",
+    "text": "Hauler's dead in the road. Nice work."
+  },
+  {
+    "id": "vp-d01",
+    "who": "dispatch",
+    "text": "Ground units have the driver. Those crates hold guidance cores. Not fish."
+  },
+  {
+    "id": "vp-b02",
+    "who": "narrator",
+    "text": "The seized guidance cores go to the Halden precinct vault tonight, by road. Somebody wants them back. Fly cover for the convoy and keep both trucks rolling."
+  },
+  {
+    "id": "vp-r02a",
+    "who": "dispatch",
+    "text": "Convoy is rolling. Stay close, Vesper One."
+  },
+  {
+    "id": "vp-r02b",
+    "who": "wing",
+    "text": "Drones, low, coming off the park. They want the trucks."
+  },
+  {
+    "id": "vp-r02c",
+    "who": "dispatch",
+    "text": "Convoy is at the canal bridge. Halfway home."
+  },
+  {
+    "id": "vp-r02d",
+    "who": "wing",
+    "text": "More of them. Somebody paid for a lot of drones."
+  },
+  {
+    "id": "vp-d02",
+    "who": "dispatch",
+    "text": "Convoy is inside the wire. The drone signal came from the docks."
+  },
+  {
+    "id": "vp-b03",
+    "who": "narrator",
+    "text": "A courier van leaves the precinct every dawn, and nobody logs where it goes. Tail it through the Greywater fog. Stay high, and do not let the driver see you."
+  },
+  {
+    "id": "vp-r03a",
+    "who": "dispatch",
+    "text": "The van is moving. Keep your distance. Weapons cold."
+  },
+  {
+    "id": "vp-r03b",
+    "who": "dispatch",
+    "text": "He's checking his mirrors. Back off."
+  },
+  {
+    "id": "vp-r03c",
+    "who": "dispatch",
+    "text": "He's on the quay road. I still have you both."
+  },
+  {
+    "id": "vp-r03d",
+    "who": "dispatch",
+    "text": "He's stopped at warehouse nine. Scan the building."
+  },
+  {
+    "id": "vp-d03",
+    "who": "dispatch",
+    "text": "That's a workshop, not a warehouse. The lease belongs to Ashgrove Security, the port's own contractor."
+  },
+  {
+    "id": "vp-b04",
+    "who": "narrator",
+    "text": "Ashgrove knows we found the workshop. A heavy lifter, call sign Drayhorse, is hauling the whole operation out to sea. Kill its four engine pods before it clears the Tidewall."
+  },
+  {
+    "id": "vp-r04a",
+    "who": "dispatch",
+    "text": "Drayhorse is airborne over the basin. Go for the engines."
+  },
+  {
+    "id": "vp-r04b",
+    "who": "wing",
+    "text": "One pod burning. It's slowing down."
+  },
+  {
+    "id": "vp-r04c",
+    "who": "dispatch",
+    "text": "Two engines left, and it's still making for the gate."
+  },
+  {
+    "id": "vp-r04d",
+    "who": "wing",
+    "text": "It's settling on the water. Cargo's intact."
+  },
+  {
+    "id": "vp-d04",
+    "who": "rival",
+    "text": "Vesper One. I taught half your flight to hover. Walk away from this."
+  },
+  {
+    "id": "vp-b05",
+    "who": "narrator",
+    "text": "That voice was Marek Thorne, who led Vesper Flight before Ashgrove bought his contract. The cores sit in the Civic Records tower, and he is sending drones to burn them. Hold the tower until the vault is sealed."
+  },
+  {
+    "id": "vp-r05a",
+    "who": "dispatch",
+    "text": "Records tower is on your scope. Nothing gets through."
+  },
+  {
+    "id": "vp-r05b",
+    "who": "wing",
+    "text": "Second wave, from the river. Low and fast."
+  },
+  {
+    "id": "vp-r05c",
+    "who": "wing",
+    "text": "Gunships this time. Ashgrove paint."
+  },
+  {
+    "id": "vp-r05d",
+    "who": "dispatch",
+    "text": "The vault is sealed. They're pulling back."
+  },
+  {
+    "id": "vp-d05",
+    "who": "rival",
+    "text": "You held one building. I hold the port. Ask which of us this city needs."
+  },
+  {
+    "id": "vp-b06",
+    "who": "narrator",
+    "text": "Three Ashgrove couriers are running ledgers out of the city before the warrant lands. They split at Halden Bowl. Tether all three before they cross the district line."
+  },
+  {
+    "id": "vp-r06a",
+    "who": "dispatch",
+    "text": "Three runners, three roads. The nearest is marked."
+  },
+  {
+    "id": "vp-r06b",
+    "who": "wing",
+    "text": "One stopped. Two to go. Move."
+  },
+  {
+    "id": "vp-r06c",
+    "who": "dispatch",
+    "text": "Second courier is down. One left."
+  },
+  {
+    "id": "vp-d06",
+    "who": "dispatch",
+    "text": "All three stopped. These ledgers show payments inside Harbour Command. This goes up, not out."
+  },
+  {
+    "id": "vp-b07",
+    "who": "narrator",
+    "text": "A Guard raid team went into warehouse nine an hour ago and has not come out. Gun trucks have them pinned on the quay. Cover their carrier to the pickup point. Then listen to your radio very carefully."
+  },
+  {
+    "id": "vp-r07a",
+    "who": "dispatch",
+    "text": "Raid team is in the grey carrier. Break those guns and they can move."
+  },
+  {
+    "id": "vp-r07b",
+    "who": "wing",
+    "text": "They're rolling. Stay on them."
+  },
+  {
+    "id": "vp-r07c",
+    "who": "dispatch",
+    "text": "Vesper One. Harbour Command just handed port airspace to Ashgrove. I'm ordered to ground you."
+  },
+  {
+    "id": "vp-r07d",
+    "who": "rival",
+    "text": "You heard your orders. Land, and nobody else gets hurt."
+  },
+  {
+    "id": "vp-r07e",
+    "who": "wing",
+    "text": "I'm hit. Losing lift. Putting down on the quay. Go. Don't wait for me."
+  },
+  {
+    "id": "vp-r07f",
+    "who": "dispatch",
+    "text": "I didn't log that order. Stay on my channel. You're all I have in the air."
+  },
+  {
+    "id": "vp-d07",
+    "who": "narrator",
+    "text": "Vesper Flight is grounded by order of Harbour Command. One craft did not land."
+  },
+  {
+    "id": "vp-b08",
+    "who": "narrator",
+    "text": "Ashgrove has raised a jamming platform over Lantern Quay. While Palisade flies, no warrant, no broadcast and no missile lock gets through. You are alone, and officially grounded. Break its four emitters, then the core."
+  },
+  {
+    "id": "vp-r08a",
+    "who": "dispatch",
+    "text": "Missile locks are jammed while those emitters stand. Guns and rockets only."
+  },
+  {
+    "id": "vp-r08b",
+    "who": "dispatch",
+    "text": "One emitter dark. I can hear the city again."
+  },
+  {
+    "id": "vp-r08c",
+    "who": "dispatch",
+    "text": "Jamming is down. You have missile lock. Finish it."
+  },
+  {
+    "id": "vp-r08d",
+    "who": "rival",
+    "text": "That platform cost more than your whole flight."
+  },
+  {
+    "id": "vp-d08",
+    "who": "wing",
+    "text": "Lamplight patched me in from the infirmary. Heard you broke his toy. Save me a seat."
+  },
+  {
+    "id": "vp-b09",
+    "who": "narrator",
+    "text": "With the channels open, the ledgers went public. Thorne has one play left. Divers found charges on the Halden canal locks. Scan the lock houses, then kill the live ones with the tether."
+  },
+  {
+    "id": "vp-r09a",
+    "who": "dispatch",
+    "text": "Five lock houses. Some are decoys. Scan first."
+  },
+  {
+    "id": "vp-r09b",
+    "who": "dispatch",
+    "text": "That one is live. Tether the detonator."
+  },
+  {
+    "id": "vp-r09c",
+    "who": "dispatch",
+    "text": "Ashgrove drones inbound. They want those charges to blow."
+  },
+  {
+    "id": "vp-r09d",
+    "who": "dispatch",
+    "text": "Last charge is cold. The locks will hold."
+  },
+  {
+    "id": "vp-d09",
+    "who": "narrator",
+    "text": "The canal charges were a rehearsal. The same detonators were signed out for the Tidewall."
+  },
+  {
+    "id": "vp-b10",
+    "who": "narrator",
+    "text": "A storm surge reaches Calder Reach tomorrow night. If the Tidewall stands open, half the city floods while Ashgrove lifts the bonded vault out. Escort the engineers' crawler to the control house."
+  },
+  {
+    "id": "vp-r10a",
+    "who": "dispatch",
+    "text": "Engineers are rolling. Guns on the container stacks, marked red."
+  },
+  {
+    "id": "vp-r10b",
+    "who": "dispatch",
+    "text": "Gunships from the sea side. Keep them off the crawler."
+  },
+  {
+    "id": "vp-r10c",
+    "who": "dispatch",
+    "text": "Engineers are inside. They need a day to lock the gates by hand."
+  },
+  {
+    "id": "vp-r10d",
+    "who": "rival",
+    "text": "A day. You should have brought more than one aircraft."
+  },
+  {
+    "id": "vp-d10",
+    "who": "wing",
+    "text": "Wick here. They signed me fit to fly. Their mistake. Tomorrow I'm on your wing."
+  },
+  {
+    "id": "vp-b11",
+    "who": "narrator",
+    "text": "Thorne's paymaster leaves the Spindle tonight in an armoured car, to meet the vault lifters. Tail the car unseen. When the lifters show themselves, stop every one before it leaves the Quay."
+  },
+  {
+    "id": "vp-r11a",
+    "who": "wing",
+    "text": "Good to be back. I'll hang high and quiet."
+  },
+  {
+    "id": "vp-r11b",
+    "who": "dispatch",
+    "text": "The car is under the expressway. Stay behind the towers."
+  },
+  {
+    "id": "vp-r11c",
+    "who": "wing",
+    "text": "There. Three lifters on the river plaza, rotors turning."
+  },
+  {
+    "id": "vp-r11d",
+    "who": "dispatch",
+    "text": "Weapons free. None of them leave."
+  },
+  {
+    "id": "vp-d11",
+    "who": "rival",
+    "text": "Then nobody gets the vault. The gates open at high water. Come and stop me."
+  },
+  {
+    "id": "vp-b12",
+    "who": "narrator",
+    "text": "High water in ten minutes. Thorne's gunship, the Cormorant, is over the Tidewall with the gate charges armed. Break the three relays on the wall, then bring the Cormorant down. Everything behind that wall is counting on you."
+  },
+  {
+    "id": "vp-r12a",
+    "who": "dispatch",
+    "text": "The surge is at the outer buoys. Relays first. They're marked."
+  },
+  {
+    "id": "vp-r12b",
+    "who": "wing",
+    "text": "Relay's gone. I'll keep his escorts busy."
+  },
+  {
+    "id": "vp-r12c",
+    "who": "dispatch",
+    "text": "All relays are dead. The gates are ours. Now him."
+  },
+  {
+    "id": "vp-r12d",
+    "who": "rival",
+    "text": "I built Vesper Flight to keep this city safe. You're what's left of it."
+  },
+  {
+    "id": "vp-r12e",
+    "who": "rival",
+    "text": "The city sold us both. I just read the contract."
+  },
+  {
+    "id": "vp-r12f",
+    "who": "wing",
+    "text": "He's trailing smoke. Stay on him."
+  },
+  {
+    "id": "vp-d12",
+    "who": "dispatch",
+    "text": "Cormorant is in the water. Guard boats have the pilot. He's alive."
+  },
+  {
+    "id": "vp-end1",
+    "who": "narrator",
+    "text": "The surge broke against a closed wall. By morning the water was back in its channel, and Harbour Command was answering questions."
+  },
+  {
+    "id": "vp-end2",
+    "who": "dispatch",
+    "text": "Vesper One, Lamplight. Night shift is over. Come home."
+  },
+  {
+    "id": "vp-g-hull",
+    "who": "dispatch",
+    "text": "Your hull is critical. Find a repair pad."
+  },
+  {
+    "id": "vp-g-ammo",
+    "who": "dispatch",
+    "text": "You're running dry. Rearm pads are on your scope."
+  },
+  {
+    "id": "vp-g-down",
+    "who": "dispatch",
+    "text": "Vesper One is down. Get crash crews moving."
+  },
+  {
+    "id": "vp-g-fail",
+    "who": "dispatch",
+    "text": "We've lost it. Return to base, Vesper One."
+  }
+]
