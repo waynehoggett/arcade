@@ -19,8 +19,10 @@ and an offline copy. Keyboard works too.
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
 | 12 | **Halcyon Rift** | 3 | Anti-gravity circuit racer: eight circuits over four venues, three speed classes, four craft, seven pick-ups, championships and a time trial with ghost |
 | 13 | **Quokka Trail** | 3 | 3D platform adventure starring Pocket the quokka: 16 trails over three worlds with chases and guardians, opals and pods to find, three leaves a trail, moves learned along the way, narrated |
-| 14 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
-| 15 | **Grove Wardens** | 5 · download era | Tower defence on foot: walk a lantern-bearing warden, plant and grow eight kinds of tower, gather dew; 18 maps in three regions with boss finales, three difficulties, a lore tree of lasting upgrades, narrated |
+| 14 | **Farstar** | 3 | Space combat campaign: 18 missions over three acts on a branching road with four endings, capital ships taken apart piece by piece, wingmen, five craft, plus an endless arena. Story on the radio (subtitled) |
+| 15 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
+| 16 | **Grove Wardens** | 5 · download era | Tower defence on foot: walk a lantern-bearing warden, plant and grow eight kinds of tower, gather dew; 18 maps in three regions with boss finales, three difficulties, a lore tree of lasting upgrades, narrated |
+| 17 | **Magma Lift** | 5 | Cave rescue shooter with flowing water, lava, coolant and gas that react with each other: 15 caverns in three zones, three bosses beaten with fluids, five tools, a workshop of upgrades. Story on the radio (subtitled) |
 
 Volume 3 is drawn in low-poly 3D with WebGL2.
 
