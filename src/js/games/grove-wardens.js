@@ -2,7 +2,8 @@
 /* Grove Wardens: a tower defence in which you walk the map. A small lantern-bearing warden plants living
    towers on the plots beside a trail, carries them, gathers the dew that fallen creatures leave behind and
    keeps the Heartseed at the trail's end alive. Towers standing in the lantern's light are kindled and work faster,
-   so where the warden stands is always a decision. Eighteen maps in three regions, eight towers with four
+   so where the warden stands is always a decision. Staying on a planted ring nurtures it towards a free growth,
+   quickly while the trail is empty, and a few trees on every map hide dew, sap, glowmoths or a petal. Eighteen maps in three regions, eight towers with four
    growths each, a lore tree bought with the glimmers that good defences earn, three difficulties and an ending. */
 (function () {
   const { clamp, lerp, rand, TAU, damp, smooth } = AG.u;
@@ -1414,9 +1415,13 @@
       plots: M.plots.map(p => ({ x: p.x, y: p.y, cov: p.cov, air: p.air, far: p.far, tower: null, i: p.i })),
       wd: { x: clamp(M.heart.x - 110, 60, W - 60), y: clamp(M.heart.y + 70, 150, H - 80), vx: 0, vy: 0, face: 1, ph: 0, moving: false, carry: null, dashT: 0, dashCd: 0, flareCd: 0, snareCd: 0, dx: 1, dy: 0, wet: false, sellT: 0, mx: 0, my: 0 },
       pick: null, menu: null, near: null, lastSel: 0, hint: '', hintT: 0, fast: 0, lastLight: !!tree.last, heartHit: 0, heartPulse: 0,
-      stats: { kills: 0, leaked: 0, earned: 0, early: 0, built: 0, used: {} }, score: 0, result: null, done: false, endT: 0, mute: !!opts.sim, tipT: 0,
-      subtitle: '', subT: 0, avail, K, uid: 0, towersBuilt: 0, bossAlive: null, quit: null
+      stats: { kills: 0, leaked: 0, earned: 0, early: 0, built: 0, used: {}, tended: 0, found: 0, grownFree: 0 }, score: 0, result: null, done: false, endT: 0, mute: !!opts.sim, tipT: 0,
+      subtitle: '', subT: 0, avail, K, uid: 0, towersBuilt: 0, bossAlive: null, quit: null,
+      sap: 0, surgeT: 0, taken: 0, quiet: false, nurT: null, nearTree: -1, finds: 0, told: {},
+      tfx: M.trees.map(() => ({ sh: 0, cd: 0, first: true, find: null }))
     };
+    M.trees.forEach((t, i) => { t.i = i; });
+    const tell = opts.tell || (() => false), kinR = () => K.kinR * (B.surgeT > 0 ? 1.4 : 1);
     const wd = B.wd, P = { x: 0, y: 0, dx: 0, dy: 0 };
     for (let i = 0; i < waves.length; i++) B.left.push(0);
     // warm the sprites this map will need
@@ -1438,14 +1443,17 @@
     const sndT = {};
     function snd(name, gap, arg) { if (AG.demo || B.mute) return; if (sndT[name] !== undefined && B.rt - sndT[name] < gap) return; sndT[name] = B.rt; sfx[name](arg); }
     const pan = x => (x / W - 0.5) * 1.2;
-    function say(msg) { B.hint = msg; B.hintT = 2.2; }
+    function say(msg, dur) { B.hint = msg; B.hintT = dur || 2.2; }
     function rumble(a, b, ms) { if (!AG.demo && !B.mute) AG.input.rumble(a, b, ms); }
 
     /* ---- economy ---- */
     const buildCost = id => Math.round(TW[id].cost * K.build);
-    const upCost = t => t.L >= 3 ? 0 : Math.round(t.P.up[t.L] * K.up);
+    const fullUp = t => Math.round(t.P.up[t.L] * K.up);
+    // what has been nurtured into a tower already comes off the price of its next growth
+    const upCost = t => t.L >= 3 ? 0 : Math.max(1, fullUp(t) - Math.floor(t.nur));
     const refund = t => Math.floor(t.spent * K.sell);
-    const hpK = w => def.hp * D.hp * (1 + def.grow * w) * (opts.hpMul || 1);
+    // creatures are 5% tougher than the waves were first tuned for: that pays for nurturing and for what the trees hide
+    const hpK = w => def.hp * D.hp * 1.05 * (1 + def.grow * w) * (opts.hpMul || 1);
 
     /* ---- creatures ---- */
     function spawn(kind, laneI, d0, w) {
@@ -1498,7 +1506,7 @@
     }
     function leak(c) {
       c.dead = true; B.stats.leaked++;
-      B.lives -= Math.min(c.def.cost, B.lives); B.heartHit = 1;
+      { const n = Math.min(c.def.cost, B.lives); B.lives -= n; B.taken += n; } B.heartHit = 1;
       parts.burst(M.heart.x, M.heart.y - 50, '#ff8a9a', 18, 300, { life: 0.6, size: 4 }); parts.ring(M.heart.x, M.heart.y - 40, '#ff8a9a', 130, 0.5, 8);
       fx.shake(0.35); fx.flash('#ff5a6a', 0.22); snd('hurt', 0.15); rumble(0.8, 0.4, 220);
       if (c.boss) B.bossAlive = null;
@@ -1522,16 +1530,16 @@
     const rangeOf = t => t.lv.rng * (1 + t.reach) * K.rng;
     function plant(plot, id, free) {
       const cost = free ? 0 : buildCost(id);
-      const t = { kind: 1, id, P: TW[id], L: 0, lv: TW[id].lv[0], plot, x: plot.x, y: plot.y, sy: plot.y + 1, cd: 0.3, aim: -0.5, spent: cost, sleep: 0, kin: false, kinA: 0, grow: free ? 1 : 0, recoil: 0, spin: Math.random() * TAU, shotsN: 0, buff: 0, reach: 0, ward: false, tick: Math.random() * 0.25, rootT: 3, dewT: 8, pulse: 0, ph: Math.random() * TAU, spr: opts.sim ? null : twSprite(id, 0), tg: null };
+      const t = { kind: 1, id, P: TW[id], L: 0, lv: TW[id].lv[0], plot, x: plot.x, y: plot.y, sy: plot.y + 1, cd: 0.3, aim: -0.5, spent: cost, sleep: 0, kin: false, kinA: 0, grow: free ? 1 : 0, recoil: 0, spin: Math.random() * TAU, shotsN: 0, buff: 0, reach: 0, ward: false, tick: Math.random() * 0.25, rootT: 3, dewT: 8, pulse: 0, nur: 0, ph: Math.random() * TAU, spr: opts.sim ? null : twSprite(id, 0), tg: null };
       plot.tower = t; B.tw.push(t); B.dew -= cost; B.stats.built++; B.stats.used[id] = (B.stats.used[id] || 0) + 1; rebuff();
       if (!free) { for (let i = 0; i < 8; i++) puff(MS.soft.dust, t.x + (Math.random() - 0.5) * 50, t.y, (Math.random() - 0.5) * 90, -30 - Math.random() * 40, 0.6, 14, 44, 0.55); parts.burst(t.x, t.y - 20, '#c8f09a', 10, 220, { life: 0.5, size: 3 }); snd('land', 0.05); snd('pickup', 0.05); rumble(0.3, 0.2, 90); }
       return t;
     }
-    function grow(t, free) {
+    function grow(t, free, show) {
       if (t.L >= 3) return false;
       const cost = free ? 0 : upCost(t);
-      t.L++; t.lv = t.P.lv[t.L]; t.spent += cost; B.dew -= cost; if (!opts.sim) t.spr = twSprite(t.id, t.L); t.grow = 0.55; rebuff();
-      if (!free) { parts.ring(t.x, t.y - 30, t.P.col, 90, 0.5, 6); parts.burst(t.x, t.y - 40, t.P.col, 14, 260, { life: 0.6, size: 3 }); snd('power', 0.1); rumble(0.4, 0.3, 120); lightAt(t.x, t.y - 30, 220, 0.5); }
+      t.L++; t.lv = t.P.lv[t.L]; t.spent += cost; B.dew -= cost; t.nur = 0; if (!opts.sim) t.spr = twSprite(t.id, t.L); t.grow = 0.55; rebuff();
+      if (!free || show) { parts.ring(t.x, t.y - 30, t.P.col, 90, 0.5, 6); parts.burst(t.x, t.y - 40, t.P.col, 14, 260, { life: 0.6, size: 3 }); snd('power', 0.1); rumble(0.4, 0.3, 120); lightAt(t.x, t.y - 30, 220, 0.5); }
       return true;
     }
     function removeTower(t) { const i = B.tw.indexOf(t); if (i >= 0) B.tw.splice(i, 1); if (t.plot) t.plot.tower = null; t.plot = null; rebuff(); }
@@ -1554,7 +1562,7 @@
     function towerStep(t, dt) {
       if (t.grow < 1) { t.grow += dt * 0.9; if (t.grow < 0.5) return; }
       const dxw = t.x - wd.x, dyw = t.y - wd.y;
-      t.kin = dxw * dxw + dyw * dyw < K.kinR * K.kinR && !wd.carry;
+      { const kr = kinR(); t.kin = dxw * dxw + dyw * dyw < kr * kr && !wd.carry; }
       if (t.sleep > 0) { t.sleep -= dt * (t.kin ? 7 : 1); t.recoil *= 0.9; return; }
       if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - dt * 4);
       if (t.pulse > 0) t.pulse = Math.max(0, t.pulse - dt * 2.4);
@@ -1688,6 +1696,12 @@
       }
       B.spawns.sort((a, b) => a.t - b.t);
       B.wave++; B.phase = 'run'; B.nextT = 1e9; airCheck();
+      if (!opts.lazy && B.wave >= 2 && B.finds < 3) {
+        if (B.wave % 3 === 0) { const k = ['moth', 'sap', 'petal'][(B.wave / 3 - 1 + idx) % 3]; addFind(k, k === 'sap' ? 30 + 4 * B.wave : 0); }
+        else addFind('dew', 5 + Math.round(1.5 * B.wave));
+        if (!B.told.find && tell('find')) say('Something glints in a tree. Walk up to it and give it a shake.', 5);
+        B.told.find = 1;
+      }
       banner.show('WAVE ' + B.wave, B.wave === waves.length ? 'The last of them' : '', R.ui, 1.6); snd('alarm', 0.3);
     }
     function callEarly() {
@@ -1729,6 +1743,81 @@
       snd('stomp', 0.1); rumble(0.3, 0.3, 100);
     }
 
+    /* ---- nurturing: stay on a planted ring and the tower grows without dew ----
+       Quick while the trail is empty, so the wait between waves is worth as much as calling the next one early;
+       slow while creatures are about. Whatever has been nurtured comes off the price of the growth. */
+    const NUR_R = 58;
+    const nurRate = () => B.quiet ? 1.7 + 0.3 * B.wave : 0.25 + 0.04 * B.wave;
+    function nurture(dt) {
+      B.nurT = null;
+      if (opts.lazy || wd.carry || B.phase === 'won' || B.phase === 'lost') return;
+      let best = null, bd = NUR_R * NUR_R;
+      for (const t of B.tw) { if (t.L >= 3 || t.grow < 1) continue; const dx = t.x - wd.x, dy = t.y - wd.y, q = dx * dx + dy * dy; if (q < bd) { bd = q; best = t; } }
+      if (!best) return;
+      B.nurT = best;
+      let add = nurRate() * dt;
+      if (B.sap > 0) { const pour = Math.min(B.sap, 16 * dt); B.sap -= pour; add += pour; }
+      const full = fullUp(best), q0 = Math.floor(best.nur / full * 4);
+      best.nur += add; B.stats.tended += add;
+      if (best.nur >= full) {
+        grow(best, true, true); B.stats.grownFree++; B.score += 60;
+        pops.add(best.x, best.y - 104, 'Nurtured: a free growth', '#c8f09a', 30); snd('extra', 0.3);
+      } else if (Math.floor(best.nur / full * 4) > q0) { snd('tick', 0.1, 520 + q0 * 110); rumble(0.15, 0.1, 50); best.pulse = Math.max(best.pulse, 0.6); }
+      if (!opts.sim && Math.random() < dt * (B.sap > 0 ? 14 : 5)) puff(B.sap > 0 ? MS.soft.warm : MS.soft.green, wd.x + (Math.random() - 0.5) * 30, wd.y - 44, (best.x - wd.x) * 1.1 + (Math.random() - 0.5) * 30, (best.y - 50 - wd.y + 44) * 1.1 - 26, 0.8, 9, 22, 0.75, true);
+    }
+
+    /* ---- the trees: any tree can be shaken, and a few on every map are hiding something ---- */
+    const LEAFS = M.kind === 'frost' ? ['#ffffff', '#dfeeff', R.leaf[3]] : [R.leaf[0], R.leaf[1], R.leaf[2]];
+    // what the warden would act on from a spot: a plot, a tree, or neither. A plot under the feet always wins.
+    function reach(x, y, out) {
+      let near = null, nd = 84 * 84;
+      for (const p of B.plots) { const dx = p.x - x, dy = p.y - y, q = dx * dx + dy * dy; if (q < nd) { nd = q; near = p; } }
+      // of the trees within arm's length, one that is hiding something is the one that gets shaken
+      let ti = -1, td = 66 * 66, fi = -1, fd = 66 * 66;
+      for (const tr of M.trees) { const dx = x - tr.x, dy = (y - tr.y) * 1.5, q = dx * dx + dy * dy; if (q < td) { td = q; ti = tr.i; } if (q < fd && B.tfx[tr.i].find) { fd = q; fi = tr.i; } }
+      if (fi >= 0) ti = fi;
+      if (ti >= 0 && near) { const tr = M.trees[ti], dp = Math.sqrt(nd); if (dp < NUR_R || Math.hypot(tr.x - x, tr.y - y) > dp - 20) ti = -1; else near = null; }
+      out.plot = near; out.tree = ti; return out;
+    }
+    const RCH = { plot: null, tree: -1 };
+    function shake(i) {
+      const f = B.tfx[i], tr = M.trees[i]; if (f.cd > 0) return false;
+      f.cd = 0.8; f.sh = 1;
+      const cy = tr.y - tr.s.hgt * 0.62, rad = tr.s.rad;
+      parts.burst(tr.x, cy, LEAFS[0], 12, 230, { life: 1, size: 4, colors: LEAFS, g: 260 });
+      for (let k = 0; k < 5; k++) puff(M.kind === 'frost' ? MS.soft.snow : MS.soft.dust, tr.x + (Math.random() - 0.5) * rad * 1.6, cy + (Math.random() - 0.5) * rad, (Math.random() - 0.5) * 60, 10, 0.9, 12, 30, 0.6, false, 220);
+      snd('bump', 0.08); rumble(0.25, 0.15, 70);
+      if (f.find) release(i);
+      else if (f.first) { f.first = false; dropMote(tr.x + (Math.random() - 0.5) * 50, tr.y + 24, 1); }
+      return true;
+    }
+    function release(i) {
+      const f = B.tfx[i], tr = M.trees[i], fd = f.find, cy = tr.y - tr.s.hgt * 0.62;
+      f.find = null; f.first = false; B.finds--; B.stats.found++; B.score += 50;
+      parts.ring(tr.x, cy, '#fff0c0', 120, 0.5, 6); parts.burst(tr.x, cy, '#fff0c0', 14, 300, { life: 0.6, size: 3 }); lightAt(tr.x, cy, 300, 0.6); rumble(0.45, 0.3, 140);
+      let kind = fd.kind, v = fd.v;
+      if (kind === 'petal' && B.lives >= livesMax) { kind = 'dew'; v = 30; }
+      if (kind === 'dew') {
+        const each = Math.floor(v / 3);
+        for (let k = 0; k < 3; k++) dropMote(tr.x + (k - 1) * 50, tr.y + 26 + (k === 1 ? 16 : 0), k === 1 ? v - each * 2 : each);
+        pops.add(tr.x, cy - 30, 'Hidden dew  +' + v, '#aef4e0', 30); snd('pickup', 0.05);
+      } else if (kind === 'petal') {
+        B.lives++; B.heartPulse = 1; parts.ring(M.heart.x, M.heart.y - 40, '#ffb8c8', 200, 0.7, 8); lightAt(M.heart.x, M.heart.y - 40, 360, 0.7);
+        pops.add(tr.x, cy - 30, 'A heartpetal: +1 petal', '#ffc0d0', 30); snd('extra', 0.05);
+      } else if (kind === 'moth') {
+        B.surgeT = 30; pops.add(tr.x, cy - 30, 'Glowmoths: your lantern burns wide', '#ffe6a8', 30); snd('power', 0.05);
+      } else {
+        B.sap += v; pops.add(tr.x, cy - 30, 'A sap gourd: nurturing pours fast', '#ffd28a', 30); snd('power', 0.05);
+      }
+    }
+    function addFind(kind, v, rnd) {
+      const ok = [];
+      for (const tr of M.trees) if (!B.tfx[tr.i].find && tr.x > 70 && tr.x < W - 70 && tr.y > 330 && tr.y < H - 140 && !(tr.x > 1470 && tr.y < 500)) ok.push(tr.i);
+      if (!ok.length) return;
+      B.tfx[ok[Math.floor((rnd || Math.random)() * ok.length)]].find = { kind, v, t: 0 }; B.finds++;
+    }
+    if (!opts.lazy) { const fr = AG.u.rng(def.seed * 31 + 7); addFind('dew', 6 + def.region * 2, fr); addFind('dew', 6 + def.region * 2, fr); }
+
     /* ---- picker ---- */
     function openPick(plot) {
       if (plot.tower) { const t = plot.tower; B.pick = { kind: 'tower', tw: t, plot, opts: ['up', 'carry', 'sell'], sel: t.L >= 3 ? 1 : 0, t: 0, lock: 0.12 }; }
@@ -1768,13 +1857,17 @@
       if (wd.dashT > 0) { wd.dashT -= dt; wd.vx = wd.dx * 820; wd.vy = wd.dy * 820; if (Math.random() < dt * 60) puff(MS.soft.warm, wd.x, wd.y - 30, 0, 0, 0.3, 30, 12, 0.4, true); }
       else { const k = im > 1 ? 1 / im : 1; wd.vx = damp(wd.vx, inX * k * spd, 16, dt); wd.vy = damp(wd.vy, inY * k * spd, 16, dt); }
       wd.x += wd.vx * dt; wd.y += wd.vy * dt;
-      for (const tr of M.trees) { const dx = wd.x - tr.x, dy = (wd.y - tr.y) * 1.5, q = dx * dx + dy * dy; if (q < 26 * 26 && q > 0.01) { const d = Math.sqrt(q), k = (26 - d) / d; wd.x += dx * k; wd.y += dy * k / 1.5; } }
+      for (const tr of M.trees) { const dx = wd.x - tr.x, dy = (wd.y - tr.y) * 1.5, q = dx * dx + dy * dy; if (q < 26 * 26 && q > 0.01) { const d = Math.sqrt(q), k = (26 - d) / d; wd.x += dx * k; wd.y += dy * k / 1.5; if (wd.dashT > 0) shake(tr.i); } }
       { const dx = wd.x - M.heart.x, dy = (wd.y - M.heart.y) * 2, q = dx * dx + dy * dy; if (q < 64 * 64 && q > 0.01) { const d = Math.sqrt(q), k = (64 - d) / d; wd.x += dx * k; wd.y += dy * k / 2; } }
       wd.x = clamp(wd.x, 28, W - 28); wd.y = clamp(wd.y, 118, H - 36);
       const v = Math.hypot(wd.vx, wd.vy); wd.moving = v > 30;
       if (wd.moving) { wd.ph = (wd.ph + dt * v / 105) % 1; if (Math.abs(wd.vx) > 20) wd.face = wd.vx > 0 ? 1 : -1; if (im > 0.2) { wd.dx = inX / im; wd.dy = inY / im; } if (wd.wet && Math.random() < dt * 9) parts.ring(wd.x, wd.y, 'rgba(210,250,240,0.8)', 28, 0.5, 2); }
       else wd.ph = (wd.ph + dt * 0.5) % 1;
       if (wd.dashCd > 0) wd.dashCd -= dt; if (wd.flareCd > 0) wd.flareCd -= dt; if (wd.snareCd > 0) wd.snareCd -= dt;
+      if (B.surgeT > 0) B.surgeT -= dt;
+      B.quiet = !B.cr.length && !B.spawns.length && B.wave < waves.length;
+      nurture(dt);
+      if (B.quiet && B.wave > 0 && B.tw.length && !B.told.nur && B.hintT <= 0) { B.told.nur = 1; if (tell('nur')) say('Quiet trail: stay on a planted ring to nurture it. A full ring is a free growth.', 6); }
       // waves
       if (B.phase !== 'won' && B.phase !== 'lost') {
         if (B.nextT < 1e8) { B.nextT -= dt; if (B.nextT <= 0 && B.wave < waves.length) startWave(); }
@@ -1846,7 +1939,8 @@
         const m = B.motes[i]; m.t += dt; m.vz -= 700 * dt; m.z += m.vz * dt; if (m.z < 0) { m.z = 0; m.vz = m.vz < -60 ? -m.vz * 0.4 : 0; }
         if (m.pop > 0) m.pop = Math.max(0, m.pop - dt * 4);
         const dx = wd.x - m.x, dy = wd.y - 18 - m.y, d = Math.hypot(dx, dy);
-        if (d < K.magnet || won) { const pull = won ? 900 : 260 + (K.magnet - d) * 6; m.x += dx / (d + 1) * pull * dt; m.y += dy / (d + 1) * pull * dt; }
+        const mag = K.magnet * (B.surgeT > 0 ? 1.6 : 1);
+        if (d < mag || won) { const pull = won ? 900 : 260 + (mag - d) * 6; m.x += dx / (d + 1) * pull * dt; m.y += dy / (d + 1) * pull * dt; }
         m.sy = m.y;
         if (d < 28) { B.dew += m.v; B.stats.earned += m.v; pops.add(m.x, m.y - 30, '+' + m.v, '#aef4e0', 24 + Math.min(14, m.v)); parts.burst(m.x, m.y - 10, '#aef4e0', 4, 120, { life: 0.3, size: 2.4 }); snd('coin', 0.045, Math.min(12, (B.rt * 3 | 0) % 8)); B.motes.splice(i, 1); continue; }
         if (m.t > K.moteLife) { puff(MS.soft.cyan, m.x, m.y - 8, 0, -20, 0.5, 20, 6, 0.5, true); B.motes.splice(i, 1); }
@@ -1858,11 +1952,11 @@
       } else {
         B.endT += dt;
         if (B.endT > 2.6 && !B.result) {
-          const win = B.phase === 'won', lost = livesMax - B.lives;
+          const win = B.phase === 'won', lost = B.taken;
           const rating = !win ? 0 : lost === 0 ? 3 : lost <= Math.ceil(livesMax * 0.25) ? 2 : 1;
           if (win) B.score += B.lives * 40 + rating * 500 + B.stats.early * 2;
           B.score = Math.round(B.score * D.score);
-          B.result = { win, lives: B.lives, lost, rating, score: B.score, kills: B.stats.kills, leaked: B.stats.leaked, early: B.stats.early, built: B.stats.built, used: B.stats.used, time: B.t };
+          B.result = { win, lives: B.lives, lost, rating, score: B.score, kills: B.stats.kills, leaked: B.stats.leaked, early: B.stats.early, built: B.stats.built, used: B.stats.used, time: B.t, grownFree: B.stats.grownFree, found: B.stats.found };
           B.done = true;
         }
       }
@@ -1876,14 +1970,16 @@
     }
     function control(dt, ctl) {
       wd.mx = ctl.mx; wd.my = ctl.my;
-      let near = null, nd = 84 * 84;
-      for (const p of B.plots) { const dx = p.x - wd.x, dy = p.y - wd.y, q = dx * dx + dy * dy; if (q < nd) { nd = q; near = p; } }
-      B.near = near;
+      reach(wd.x, wd.y, RCH);
+      let near = RCH.plot, ti = RCH.tree;
+      if (wd.carry && ti >= 0) { ti = -1; near = null; let nd = 84 * 84; for (const p of B.plots) { const dx = p.x - wd.x, dy = p.y - wd.y, q = dx * dx + dy * dy; if (q < nd) { nd = q; near = p; } } }
+      B.near = near; B.nearTree = ti;
       if (B.phase === 'won' || B.phase === 'lost') return;
       if (ctl.hit.a) {
         if (wd.carry) { if (near && !near.tower) replant(near); else { say(near ? 'That plot is taken' : 'Carry it to a free plot'); snd('tick', 0.1, 300); } }
+        else if (ti >= 0) shake(ti);
         else if (near) openPick(near);
-        else { say('Stand on a ring of stones to plant'); snd('tick', 0.1, 300); }
+        else { say('Stand on a ring of stones to plant, or beside a tree to shake it'); snd('tick', 0.1, 300); }
       }
       const st = wd.carry || (near && near.tower);
       if (ctl.pad.x && st) {
@@ -1921,7 +2017,7 @@
       for (let i = 0; i < PN; i++) { const p = puffs[i]; if (p.t >= p.life) continue; p.t += fdt; p.x += p.vx * fdt; p.y += p.vy * fdt; p.vx *= 1 - Math.min(1, fdt * 2.2); p.vy = p.vy * (1 - Math.min(1, fdt * 2.2)) + p.g * fdt; }
       for (let i = 0; i < FN; i++) flashes[i].t += fdt;
       for (const t of B.tw) { t.kinA = damp(t.kinA, t.kin && t.sleep <= 0 ? 1 : 0, 8, dt); t.spin += dt * (2 + t.recoil * 14 + t.kinA * 2); if (t.tg) { const pv = t.spr.piv, a = Math.atan2(t.tg.y - t.tg.alt - t.y - pv[1], t.tg.x - t.x - pv[0]); let d = a - t.aim; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; t.aim += d * Math.min(1, dt * 10); } }
-      for (const tr of M.trees) { const hid = Math.abs(wd.x - tr.x) < tr.s.rad + 14 && wd.y < tr.y - 4 && wd.y > tr.y - tr.s.hgt - 10; tr.a = damp(tr.a, hid ? 0.34 : 1, 9, dt); }
+      for (const tr of M.trees) { const hid = Math.abs(wd.x - tr.x) < tr.s.rad + 14 && wd.y < tr.y - 4 && wd.y > tr.y - tr.s.hgt - 10; tr.a = damp(tr.a, hid ? 0.34 : 1, 9, dt); const f = B.tfx[tr.i]; if (f.cd > 0) f.cd -= dt; if (f.sh > 0) f.sh = Math.max(0, f.sh - dt * 1.5); if (f.find) f.find.t += dt; }
       for (const a of amb) {
         a.ph += dt * a.v;
         if (M.kind === 'vale') { a.x += (26 + Math.sin(a.ph) * 30) * dt; a.y += (22 + a.v * 16) * dt; }
@@ -1947,7 +2043,7 @@
       if (id === 'tangle') return 13 + L * 9;
       return 12 + L * 9;
     }
-    const A = { want: null, think: 0, pt: 0, wait: 0, W: [0.4, 0.2, 0.1, 0.1, 0.1], lastWave: -1, patience: 0 };
+    const A = { want: null, think: 0, pt: 0, wait: 0, W: [0.4, 0.2, 0.1, 0.1, 0.1], lastWave: -1, patience: 0, skip: {}, spotFor: -1, spot: null, spotT: 0 };
     function threat() {
       const w5 = [0.15, 0, 0, 0, 0]; let heal = 0, armAir = 0, softAir = 0;
       for (let w = Math.max(0, B.wave - 1); w < Math.min(waves.length, B.wave + 2); w++) for (const g of waves[w]) {
@@ -2007,6 +2103,12 @@
       if (bestAff && (bav >= bv * (B.heartHit > 0 ? 0.3 : 0.75) || best.cost > B.dew + 150)) return bestAff;
       return best && best.cost <= B.dew ? best : (A.saving = best, null);
     }
+    function nurtureTarget() {
+      if (A.saving && A.saving.up && A.saving.plot.tower && A.saving.plot.tower.L < 3) return A.saving.plot.tower;
+      let best = null, bv = 1e9; for (const t of B.tw) { if (t.L >= 3 || t.id === 'chime') continue; const v = upCost(t); if (v < bv) { bv = v; best = t; } }
+      return best;
+    }
+    let bt2 = null;
     function ai(ctl, dt) {
       if (B.done || B.menu || B.phase === 'won' || B.phase === 'lost') return;
       if (B.pick) {
@@ -2024,13 +2126,24 @@
         A.think = 0.4;
         if (!A.want || A.want.cost > B.dew || (A.want.up ? !A.want.plot.tower || A.want.plot.tower.L >= 3 : !!A.want.plot.tower)) A.want = wd.carry ? null : decide();
       }
-      let gx = wd.x, gy = wd.y, act = false;
+      let gx = wd.x, gy = wd.y, act = false, ft = -1, fd = 1e9;
       if (A.want) { gx = A.want.plot.x + 4; gy = A.want.plot.y + 30; act = true; }
       else {
         // gather dew, weighing value against the walk
         let bm = null, bs = 0;
         for (const m of B.motes) { const d = Math.hypot(m.x - wd.x, m.y - wd.y), s = (m.v + 2) / (d + 120) * (m.t > K.moteLife - 6 ? 1.6 : 1); if (s > bs) { bs = s; bm = m; } }
+        if (!bm && !opts.lazy && B.finds > 0) {
+          for (const tr of M.trees) { if (!B.tfx[tr.i].find || A.skip[tr.i]) continue; const d = Math.hypot(tr.x - wd.x, tr.y - wd.y); if (d < fd) { fd = d; ft = tr.i; } }
+          if (ft >= 0 && B.cr.length && fd > 420) ft = -1;
+        }
         if (bm) { gx = bm.x; gy = bm.y + 16; }
+        else if (ft >= 0) {
+          // walk to a spot from which that tree, and nothing else, is in reach
+          const tr = M.trees[ft];
+          if (A.spotFor !== ft) { A.spotFor = ft; A.spot = null; A.spotT = 0; for (let k = 0; k < 10 && !A.spot; k++) { const a = Math.PI / 2 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.6, x = tr.x + Math.cos(a) * 40, y = tr.y + Math.sin(a) * 27; if (y > 124 && y < H - 40 && reach(x, y, RCH).tree === ft) A.spot = [x, y]; } if (!A.spot) A.skip[ft] = 1; }
+          if (A.spot) { gx = A.spot[0]; gy = A.spot[1]; A.spotT += dt; if (B.nearTree === ft) ctl.hit.a = true; if (A.spotT > 9) A.skip[ft] = 1; }
+        }
+        else if (B.quiet && !opts.lazy && B.tw.length && (bt2 = nurtureTarget())) { gx = bt2.x + 4; gy = bt2.y + 30; }
         else {
           // otherwise stand where the lantern does most good
           let bt = null, bn = 0;
@@ -2049,7 +2162,8 @@
       else if (nearG >= 4 && wd.snareCd <= 0 && M.pd(wd.x, wd.y) < 150 && !B.pick) ctl.hit.rb = true;
       if (!B.spawns.length && B.wave < waves.length && B.nextT < 1e8) {
         A.wait += dt;
-        if ((B.cr.length === 0 && A.wait > (AG.demo ? 1.5 : 0.6) && !B.motes.length) || (B.wave === 0 && B.tw.length >= 2 && B.dew < 50)) { ctl.hit.y = true; A.wait = 0; }
+        const held = !opts.lazy && (ft >= 0 || (opts.patient && B.wave > 0));
+        if ((B.cr.length === 0 && A.wait > (AG.demo ? 1.5 : 0.6) && !B.motes.length && !held) || (B.wave === 0 && B.tw.length >= 2 && B.dew < 50)) { ctl.hit.y = true; A.wait = 0; }
       } else A.wait = 0;
     }
 
@@ -2144,9 +2258,10 @@
           c.setLineDash([]);
         }
       }
+      const KR = kinR();
       if (!AG.demo || true) {
-        c.globalCompositeOperation = 'lighter'; c.globalAlpha = wd.carry ? 0.03 : kind === 'frost' ? 0.05 : 0.06 + R.lamp * 0.05; c.drawImage(MS.light.c, wd.x - K.kinR, wd.y - K.kinR, K.kinR * 2, K.kinR * 2); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
-        c.setLineDash([16, 14]); c.lineDashOffset = time * 12; c.strokeStyle = 'rgba(255,214,140,' + (wd.carry ? 0.12 : 0.34) + ')'; c.lineWidth = 2.6; c.beginPath(); c.arc(wd.x, wd.y, K.kinR, 0, TAU); c.stroke(); c.setLineDash([]);
+        c.globalCompositeOperation = 'lighter'; c.globalAlpha = wd.carry ? 0.03 : kind === 'frost' ? 0.05 : 0.06 + R.lamp * 0.05; c.drawImage(MS.light.c, wd.x - KR, wd.y - KR, KR * 2, KR * 2); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+        c.setLineDash([16, 14]); c.lineDashOffset = time * 12; c.strokeStyle = 'rgba(255,214,140,' + (wd.carry ? 0.12 : 0.34) + ')'; c.lineWidth = 2.6; c.beginPath(); c.arc(wd.x, wd.y, KR, 0, TAU); c.stroke(); c.setLineDash([]);
       }
       const near = B.near;
       if (near && near.tower && !AG.demo) {
@@ -2156,6 +2271,13 @@
       for (const p of B.plots) {
         if (!p.tower) { c.globalAlpha = 0.72; put(c, MS.seedling, p.x, p.y + 6 + Math.sin(time * 2 + p.i) * 1.5); c.globalAlpha = 1; }
         if (p === near && !AG.demo) { const pu = 0.6 + Math.sin(time * 6) * 0.25; c.strokeStyle = 'rgba(255,232,160,' + pu + ')'; c.lineWidth = 3.4; c.beginPath(); c.ellipse(p.x, p.y, 54 + pu * 3, 25 + pu * 1.5, 0, 0, TAU); c.stroke(); }
+      }
+      for (const t of B.tw) {
+        if (t.L >= 3 || (t.nur <= 0 && t !== B.nurT)) continue;
+        const f = clamp(t.nur / fullUp(t), 0, 1), on = t === B.nurT, pu = on ? 0.5 + 0.5 * Math.sin(time * 5) : 0;
+        if (on) { c.strokeStyle = 'rgba(200,240,154,0.28)'; c.lineWidth = 7; c.beginPath(); c.ellipse(t.x, t.y, 64, 30, 0, 0, TAU); c.stroke(); }
+        c.strokeStyle = 'rgba(20,30,16,0.55)'; c.lineWidth = on ? 10 : 7; c.beginPath(); c.ellipse(t.x, t.y, 64, 30, 0, -Math.PI / 2, -Math.PI / 2 + TAU * f); c.stroke();
+        c.strokeStyle = on ? 'rgba(206,255,150,' + (0.85 + pu * 0.15) + ')' : 'rgba(190,236,150,0.6)'; c.lineWidth = on ? 6 : 4; c.stroke();
       }
       for (const t of B.tw) if (t.id === 'tangle' && t.pulse > 0.02) { c.strokeStyle = 'rgba(170,240,130,' + t.pulse * 0.45 + ')'; c.lineWidth = 4; c.beginPath(); c.arc(t.x, t.y, rangeOf(t) * (1 - t.pulse * 0.25), 0, TAU); c.stroke(); }
       for (const z of B.zones) { c.globalAlpha = Math.min(1, z.t) * 0.34; c.drawImage(MS.soft.spore.c, z.x - z.r * 1.3, z.y - z.r * 1.0, z.r * 2.6, z.r * 2.0); }
@@ -2177,7 +2299,7 @@
       const sway = (kind === 'mire' ? 0.02 : kind === 'vale' ? 0.013 : 0.008) * B.calm;
       for (let i = 0; i < ord.length; i++) {
         const o = ord[i], kd = o.kind;
-        if (kd === 9) { if (sway < 0.0006) { if (o.a < 0.99) c.globalAlpha = o.a; put(c, o.s, o.x, o.y); c.globalAlpha = 1; } else { c.save(); c.translate(o.x, o.y); c.rotate(Math.sin(time * 0.8 + o.ph) * sway); if (o.a < 0.99) c.globalAlpha = o.a; put(c, o.s, 0, 0); c.restore(); } }
+        if (kd === 9) { const sh = B.tfx[o.i].sh; if (sway < 0.0006 && sh <= 0) { if (o.a < 0.99) c.globalAlpha = o.a; put(c, o.s, o.x, o.y); c.globalAlpha = 1; } else { c.save(); c.translate(o.x, o.y); c.rotate(Math.sin(time * 0.8 + o.ph) * sway + Math.sin(sh * 20) * 0.075 * sh); if (o.a < 0.99) c.globalAlpha = o.a; put(c, o.s, 0, 0); c.restore(); } }
         else if (kd === 2) drawCreature(c, o, time);
         else if (kd === 1) drawTower(c, o, time);
         else if (kd === 5) { const blink = o.t > K.moteLife - 4 ? 0.45 + 0.55 * Math.abs(Math.sin(o.t * 8)) : 1; c.globalAlpha = blink; put(c, MS.mote, o.x, o.y - 8 - o.z - Math.sin(time * 3 + o.ph) * 2.5, (0.8 + Math.min(0.6, o.v * 0.02)) * (1 + o.pop * 0.4)); c.globalAlpha = 1; }
@@ -2190,7 +2312,7 @@
         } else {
           const ws = wardenSprites(), fr = wd.moving ? (wd.face > 0 ? ws.r : ws.l)[(wd.ph * 8) & 7] : (wd.face > 0 ? ws.ir : ws.il)[(wd.ph * 4) & 3];
           if (wd.wet) { c.strokeStyle = 'rgba(210,250,240,0.6)'; c.lineWidth = 2; c.beginPath(); c.ellipse(wd.x, wd.y, 20 + Math.sin(time * 5) * 3, 8, 0, 0, TAU); c.stroke(); }
-          put(c, fr, wd.x, wd.y - (wd.dashT > 0 ? 7 : 0));
+          put(c, fr, wd.x, wd.y - (wd.dashT > 0 ? 7 : B.nurT && !wd.moving ? Math.abs(Math.sin(time * 6)) * 5 : 0));
           if (wd.carry) put(c, MS.bundle, wd.x - wd.face * 6, wd.y - 76 + Math.sin(time * 9) * (wd.moving ? 2 : 0.5), 1.15);
         }
       }
@@ -2215,7 +2337,7 @@
       lmX.globalCompositeOperation = 'lighter';
       const lgt = MS.light.c, cool = MS.lightCool.c, flick = 1 + Math.sin(time * 11) * 0.03 + Math.sin(time * 17.3) * 0.02;
       const lx = wd.x + wd.face * 30, ly = wd.y - 60;
-      let rr0 = K.kinR * 1.45 * flick; lmX.globalAlpha = R.lamp; lmX.drawImage(lgt, (lx - rr0) / 4, (ly - rr0) / 4, rr0 / 2, rr0 / 2);
+      let rr0 = KR * 1.45 * flick; lmX.globalAlpha = R.lamp; lmX.drawImage(lgt, (lx - rr0) / 4, (ly - rr0) / 4, rr0 / 2, rr0 / 2);
       rr0 = 340 + Math.sin(time * 2) * 14; lmX.globalAlpha = 0.8; lmX.drawImage(lgt, (hx - rr0) / 4, (hy - 50 - rr0) / 4, rr0 / 2, rr0 / 2);
       for (const t of B.tw) { if (t.sleep > 0) continue; rr0 = 130 + t.kinA * 50 + t.L * 12; lmX.globalAlpha = 0.24 + t.kinA * 0.26; lmX.drawImage(t.id === 'storm' || t.id === 'gale' || t.id === 'chime' ? cool : lgt, (t.x - rr0) / 4, (t.y - 44 - rr0) / 4, rr0 / 2, rr0 / 2); }
       lmX.globalAlpha = 0.3; for (let i = 0, n = Math.min(24, B.motes.length); i < n; i++) { const m = B.motes[i]; lmX.drawImage(cool, (m.x - 60) / 4, (m.y - 70) / 4, 30, 30); }
@@ -2239,6 +2361,19 @@
         else if (t.id === 'storm') { gfx.glow(c, t.x, t.y + pv[1], 34 + t.recoil * 40, '#9ab4ff', 0.5); if (((time * 14 + t.ph * 9) | 0) % 3 === 0) { const sg = ((time * 14) | 0) % 2 ? 1 : -1; c.strokeStyle = 'rgba(210,225,255,0.85)'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(t.x + sg * 16, t.y + pv[1] - 4); c.lineTo(t.x + sg * 8, t.y + pv[1] + 3 * sg); c.lineTo(t.x + sg * 4, t.y + pv[1] - 2); c.stroke(); } }
         else if (t.id === 'chime') gfx.glow(c, t.x + 10, t.y - 50, 60 + t.pulse * 40, '#c9b8ff', 0.2 + t.pulse * 0.4);
       }
+      if (B.finds > 0) for (const tr of M.trees) {
+        const f = B.tfx[tr.i]; if (!f.find) continue;
+        const cyc = time * 0.42 + tr.ph, n = Math.floor(cyc), u = cyc - n, tw = u < 0.34 ? Math.sin(u / 0.34 * Math.PI) : 0, ap = clamp(f.find.t * 0.7, 0, 1);
+        const gx2 = tr.x + Math.sin(n * 7.3 + tr.ph) * tr.s.rad * 0.5, gy2 = tr.y - tr.s.hgt * 0.62 + Math.cos(n * 4.1) * tr.s.rad * 0.3;
+        gfx.glow(c, tr.x, tr.y - tr.s.hgt * 0.62, tr.s.rad * 0.9, '#fff2b8', 0.1 * ap);
+        if (tw > 0.03) {
+          gfx.glow(c, gx2, gy2, 20 + tw * 26, '#fff6c8', tw * 0.8 * ap);
+          const r1 = (5 + tw * 13) * ap; c.fillStyle = 'rgba(255,252,230,' + tw * ap + ')';
+          c.beginPath(); c.moveTo(gx2, gy2 - r1); c.quadraticCurveTo(gx2, gy2, gx2 + r1, gy2); c.quadraticCurveTo(gx2, gy2, gx2, gy2 + r1); c.quadraticCurveTo(gx2, gy2, gx2 - r1, gy2); c.quadraticCurveTo(gx2, gy2, gx2, gy2 - r1); c.fill();
+        }
+      }
+      if (B.surgeT > 0) { const fa = clamp(B.surgeT * 0.5, 0, 1); for (let i = 0; i < 6; i++) { const a = time * (1.1 + i * 0.13) + i * 1.05, rr1 = 46 + 22 * Math.sin(time * 0.9 + i * 2); gfx.glow(c, wd.x + Math.cos(a) * rr1, wd.y - 58 + Math.sin(a * 1.3) * 26, 9 + 3 * Math.sin(time * 9 + i), '#ffe9a0', 0.85 * fa); } }
+      if (B.nurT) { const t = B.nurT; gfx.glow(c, t.x, t.y - 34, 70 + Math.sin(time * 5) * 8, B.sap > 0 ? '#ffd28a' : '#c8f09a', 0.22); }
       c.globalCompositeOperation = 'lighter';
       for (const m of B.motes) { c.globalAlpha = 0.5; c.drawImage(MS.soft.cyan.c, m.x - 22, m.y - 30 - m.z, 44, 44); }
       for (let i = 0; i < PN; i++) { const p = puffs[i]; if (p.t >= p.life || !p.add) continue; const u = p.t / p.life, sz = p.s0 + (p.s1 - p.s0) * u; c.globalAlpha = p.a * (1 - u); c.drawImage(p.spr.c, p.x - sz / 2, p.y - sz / 2, sz, sz); }
@@ -2346,6 +2481,7 @@
       if (wd.carry) line = [['A', near && !near.tower ? 'Replant the ' + wd.carry.P.name : 'Carry to a free plot'], ['X', 'hold: sell  +' + refund(wd.carry)]];
       else if (near && near.tower) { const t = near.tower; line = [['A', t.L >= 3 ? t.P.name + ' (fully grown)' : 'Tend the ' + t.P.name + '  \u00b7  grow ' + upCost(t)], ['X', 'hold: sell  +' + refund(t)]]; }
       else if (near) line = [['A', 'Plant here']];
+      else if (B.nearTree >= 0) line = [['A', B.tfx[B.nearTree].find ? 'Shake the tree: something is in it' : 'Shake the tree']];
       if (line && !B.pick) {
         c.font = '700 24px ' + gfx.FONT_UI; let tot = 0; const ws2 = line.map(l => { const w = c.measureText(l[1]).width + 62; tot += w; return w; }); tot += (line.length - 1) * 26;
         let x = 960 - tot / 2; panel(c, x - 22, 990, tot + 44, 60);
@@ -2353,6 +2489,17 @@
         if (wd.sellT > 0) { c.fillStyle = '#ff8a7a'; rr(c, 960 - tot / 2 - 10, 1042, (tot + 20) * clamp(wd.sellT / 0.55, 0, 1), 4, 2); c.fill(); }
       }
       if (B.hintT > 0) { c.globalAlpha = clamp(B.hintT * 2, 0, 1); c.font = '700 24px ' + gfx.FONT_UI; const w = c.measureText(B.hint).width + 48; panel(c, 960 - w / 2, 928, w, 48, 0.8, 12); gfx.text(c, B.hint, 960, 953, 24, '#ffe0a8', 'center', 'ui', 700); c.globalAlpha = 1; }
+      // nurturing, and what the trees have given
+      if (B.nurT && !B.pick) {
+        const t = B.nurT, pct = Math.floor(clamp(t.nur / fullUp(t), 0, 0.99) * 100), str = (B.sap > 0 ? 'Pouring sap  ' : B.quiet ? 'Nurturing  ' : 'Nurturing slowly  ') + pct + '%';
+        c.font = '700 20px ' + gfx.FONT_UI; const w = c.measureText(str).width + 28, y = clamp(t.y + 52, 150, 960);
+        panel(c, t.x - w / 2, y, w, 34, 0.78, 12); gfx.text(c, str, t.x, y + 18, 20, B.sap > 0 ? '#ffd9a0' : '#d8ffb0', 'center', 'ui', 700);
+      }
+      {
+        let sx = 28;
+        if (B.surgeT > 0) { panel(c, sx, 132, 214, 42, 0.74, 12); gfx.glow(c, sx + 24, 153, 12, '#ffe9a0', 0.9); gfx.text(c, 'Glowmoths  ' + Math.ceil(B.surgeT) + ' s', sx + 44, 154, 20, '#ffe6a8', 'left', 'ui', 700); sx += 224; }
+        if (B.sap >= 1) { panel(c, sx, 132, 150, 42, 0.74, 12); gfx.glow(c, sx + 24, 153, 12, '#ffb060', 0.9); gfx.text(c, 'Sap  ' + Math.floor(B.sap), sx + 44, 154, 20, '#ffd9a0', 'left', 'ui', 700); }
+      }
       // the map's lesson, until the first wave is under way
       B.tipT = damp(B.tipT, B.wave === 0 && !B.pick && B.subT <= 0 ? 1 : 0, 6, 1 / 60);
       if (B.tipT > 0.02) {
@@ -2402,7 +2549,7 @@
       panel(c, px, py, 470, 262, 0.92, 20);
       let name, role, stat, tip, cost = 0;
       if (isBuild) { const T = TW[o]; name = T.name; role = T.role; stat = statLine(o, T.lv[0]); tip = T.tip[0]; cost = buildCost(o); }
-      else if (o === 'up') { const T = t.P, full = t.L >= 3; name = T.name; role = full ? 'Fully grown' : 'Growth ' + ['I', 'II', 'III', 'IV'][t.L] + '  \u2192  ' + ['I', 'II', 'III', 'IV'][t.L + 1]; stat = statLine(t.id, T.lv[Math.min(3, t.L + 1)]); tip = full ? 'There is nothing more to teach it.' : T.tip[t.L + 1]; cost = full ? 0 : upCost(t); }
+      else if (o === 'up') { const T = t.P, full = t.L >= 3; name = T.name; role = full ? 'Fully grown' : 'Growth ' + ['I', 'II', 'III', 'IV'][t.L] + '  \u2192  ' + ['I', 'II', 'III', 'IV'][t.L + 1] + (t.nur >= 1 ? '  \u00b7  ' + Math.floor(t.nur / fullUp(t) * 100) + '% nurtured' : ''); stat = statLine(t.id, T.lv[Math.min(3, t.L + 1)]); tip = full ? 'There is nothing more to teach it.' : T.tip[t.L + 1]; cost = full ? 0 : upCost(t); }
       else if (o === 'carry') { name = 'Carry'; role = 'Lift the ' + t.P.name + ' and walk'; stat = 'Replant it on any free plot.'; tip = 'It keeps its growth, but needs a moment to settle, and your lantern kindles nothing while your hands are full.'; }
       else { name = 'Sell'; role = 'Uproot the ' + t.P.name; stat = 'Returns ' + refund(t) + ' dew.'; tip = 'The plot is free again at once.'; }
       gfx.text(c, name.toUpperCase(), px + 28, py + 44, 30, '#fff4dc', 'left', 'display');
@@ -2527,7 +2674,9 @@
     const sound = name => { if (!AG.demo) sfx[name](); };
     const front = () => frontier(save);
     function startMap(i) {
-      const B = G.battle = makeBattle(i, save.diff, { tree: save.tree, avail: unlockedTowers(Math.max(front(), i)) });
+      // each new lesson is told on the first three maps it comes up in, then left alone
+      const tell = key => { const n = save.seen[key] || 0; if (n >= 3) return false; save.seen[key] = n + 1; writeSave(save); return true; };
+      const B = G.battle = makeBattle(i, save.diff, { tree: save.tree, avail: unlockedTowers(Math.max(front(), i)), tell });
       G.mode = 'battle'; G.t = 0;
       const key = 'r' + (MAPS[i].region + 1);
       if (!save.seen[key]) { save.seen[key] = 1; writeSave(save); B.subtitle = LINES['grove-' + key]; B.subT = 12; AG.audio.speak('grove-' + key); }
@@ -2711,16 +2860,16 @@
     function drawResult(c) {
       const r = G.res, t = r.t, a = clamp(t * 2.4, 0, 1), def = MAPS[r.idx], R = REG[def.region];
       c.fillStyle = 'rgba(8,10,18,' + 0.62 * a + ')'; c.fillRect(0, 0, W, H);
-      const hgt = 640 + (r.newTower ? 152 : 0), y0 = (H - hgt) / 2 + (1 - smooth(a)) * 40;
+      const hgt = 684 + (r.newTower ? 152 : 0), y0 = (H - hgt) / 2 + (1 - smooth(a)) * 40;
       c.globalAlpha = a; panel(c, 560, y0, 800, hgt, 0.93, 26);
       gfx.text(c, R.name.toUpperCase() + '  \u00b7  ' + DIFFS[G.battle.diffI].name.toUpperCase(), 960, y0 + 52, 20, rgba(R.ui, 0.9), 'center', 'ui', 700);
       gfx.text(c, r.win ? 'THE GROVE HOLDS' : 'THE HEARTSEED FALLS', 960, y0 + 108, 46, r.win ? '#ffe6a8' : '#ff9a9a', 'center', 'display');
       gfx.text(c, def.name, 960, y0 + 160, 28, 'rgba(255,244,220,0.8)', 'center', 'ui', 500);
       leaves(c, 960 - (G.battle.diffI === 2 && r.win ? 20 : 0), y0 + 246, r.rating, 1.9, G.battle.diffI === 2 && r.win, t - 0.5);
       gfx.text(c, !r.win ? 'Nothing earned this time. Plant earlier, kindle more, try again.' : r.rating === 3 ? 'Flawless: nothing reached the Heartseed.' : r.rating === 2 ? 'A firm defence. Let nothing through for the third leaf.' : 'Held, barely. Lose fewer petals for more leaves.', 960, y0 + 322, 22, 'rgba(255,244,220,0.75)', 'center', 'ui', 500);
-      const rows = [['Petals left', r.lives + ' of ' + G.battle.livesMax], ['Creatures felled', String(r.kills)], ['Dew from early calls', String(r.early)], ['Score', AG.u.fmt(r.score)]];
-      rows.forEach((q, i) => { const y = y0 + 380 + i * 44; gfx.text(c, q[0], 640, y, 24, 'rgba(255,244,220,0.7)', 'left', 'ui', 500); gfx.text(c, q[1], 1280, y, 26, i === 3 ? '#ffd98a' : '#fff4dc', 'right', 'ui', 700); c.fillStyle = 'rgba(255,232,180,0.1)'; c.fillRect(640, y + 21, 640, 1.5); });
-      let y = y0 + 566;
+      const rows = [['Petals left', r.lives + ' of ' + G.battle.livesMax], ['Creatures felled', String(r.kills)], ['Dew from early calls', String(r.early)], ['Growths nurtured  \u00b7  finds shaken loose', (r.grownFree || 0) + '  \u00b7  ' + (r.found || 0)], ['Score', AG.u.fmt(r.score)]];
+      rows.forEach((q, i) => { const y = y0 + 380 + i * 44; gfx.text(c, q[0], 640, y, 24, 'rgba(255,244,220,0.7)', 'left', 'ui', 500); gfx.text(c, q[1], 1280, y, 26, i === rows.length - 1 ? '#ffd98a' : '#fff4dc', 'right', 'ui', 700); c.fillStyle = 'rgba(255,232,180,0.1)'; c.fillRect(640, y + 21, 640, 1.5); });
+      let y = y0 + 610;
       if (r.gained) { starIcon(c, 870, y, 1.3); gfx.text(c, '+' + r.gained + ' glimmer' + (r.gained === 1 ? '' : 's') + ' for the lore tree', 894, y + 1, 24, '#bfe9ff', 'left', 'ui', 700); }
       else if (r.win) gfx.text(c, 'No new glimmers: you have matched your best here.', 960, y + 1, 21, 'rgba(255,244,220,0.55)', 'center', 'ui', 500);
       if (r.newTower) { y += 46; rr(c, 610, y, 700, 96, 16); c.fillStyle = 'rgba(255,217,138,0.12)'; c.fill(); c.strokeStyle = 'rgba(255,217,138,0.6)'; c.lineWidth = 2; c.stroke(); put(c, twSprite(r.newTower, 0).icon, 670, y + 86, 0.92); gfx.text(c, 'NEW TOWER  \u00b7  ' + TW[r.newTower].name.toUpperCase(), 730, y + 34, 24, '#ffd98a', 'left', 'ui', 700); gfx.text(c, TW[r.newTower].role, 730, y + 66, 21, 'rgba(255,244,220,0.8)', 'left', 'ui', 500); y += 64; }
@@ -2779,8 +2928,8 @@
     genre: 'Tower defence on foot',
     tagline: 'Walk a lantern-bearing warden through eighteen painted maps. Plant living towers, carry them where they are needed, gather the dew the Gloam leaves behind and keep the Heartseed alive.',
     accent: '#ffd98a', accent2: '#8fe6c8',
-    controls: [['Walk', 'stick'], ['Plant / tend', 'A'], ['Sell (hold)', 'X'], ['Call next wave', 'Y'], ['Flare', 'LB'], ['Snare', 'RB'], ['Dash / back', 'B'], ['Faster', 'RT2']],
-    tips: 'Towers inside your lantern ring work faster and cannot be put to sleep. Dew fades if you leave it lying, and calling a wave early pays extra.',
+    controls: [['Walk', 'stick'], ['Plant / tend / shake a tree', 'A'], ['Sell (hold)', 'X'], ['Call next wave', 'Y'], ['Flare', 'LB'], ['Snare', 'RB'], ['Dash / back', 'B'], ['Faster', 'RT2']],
+    tips: 'Towers inside your lantern ring work faster and cannot be put to sleep. Between waves, stay on a planted ring to nurture it into a free growth, or call the next wave early for dew. A tree that glints is hiding something: shake it.',
     create
   });
 })();
