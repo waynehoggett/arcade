@@ -105,37 +105,145 @@
       p: { x: 0, y: 0, vx: 0, vy: 0, face: 1, ground: false, coyote: 0, buffer: 0, jumps: 0, dash: 0, dashCool: 0, airDash: true, inv: 0, run: 0, squash: 0, held: false, dead: 0 }
     };
     const p = g.p;
-    let far = null, mid = null;
+    let far = null, mid = null, near = null, tiles = null;
+    const TS = 120, motes = [];
+    for (let i = 0; i < 46; i++) motes.push({ x: Math.random() * W, y: Math.random() * H, z: 0.25 + Math.random() * 0.75, ph: Math.random() * TAU });
+    /* a colour moved toward white (k > 0) or black (k < 0) */
+    const shade = (hex, k) => { const n = parseInt(hex.slice(1), 16), t = k > 0 ? 255 : 0, a = Math.abs(k), f = v => Math.round(v + (t - v) * a); return 'rgb(' + f(n >> 16) + ',' + f((n >> 8) & 255) + ',' + f(n & 255) + ')'; };
 
     function backdrops() {
       const th = g.theme, r = AG.u.rng(g.stage * 31 + 5);
       far = gfx.layer(W, H, (c) => {
         const s = c.createLinearGradient(0, 0, 0, H);
-        s.addColorStop(0, th.sky[0]); s.addColorStop(0.6, th.sky[1]); s.addColorStop(1, th.sky[2]);
+        s.addColorStop(0, th.sky[0]); s.addColorStop(0.55, th.sky[1]); s.addColorStop(0.82, th.sky[2]); s.addColorStop(1, shade(th.sky[2], 0.18));
         c.fillStyle = s; c.fillRect(0, 0, W, H);
-        for (let i = 0; i < 150; i++) { c.globalAlpha = 0.25 + r() * 0.6; c.fillStyle = '#fff'; c.fillRect(r() * W, r() * H * 0.6, 2 + r() * 2, 2 + r() * 2); }
+        // stars: mostly faint, a few bright with a soft halo
+        for (let i = 0; i < 260; i++) {
+          const x = r() * W, y = r() * H * 0.66, big = r() < 0.07, sz = big ? 3 : 1 + r() * 1.6;
+          c.globalAlpha = (big ? 0.9 : 0.2 + r() * 0.5) * (1 - y / (H * 0.8)); c.fillStyle = r() < 0.2 ? th.edge : '#fff'; c.fillRect(x, y, sz, sz);
+          if (big) { c.globalAlpha *= 0.35; c.fillRect(x - 4, y + 1, 11, 1); c.fillRect(x + 1, y - 4, 1, 11); }
+        }
+        // ribbons of light high in the sky
+        c.globalCompositeOperation = 'lighter';
+        for (let k = 0; k < 3; k++) {
+          const y0 = 120 + k * 70 + r() * 40, ph = r() * TAU, gr = c.createLinearGradient(0, y0 - 90, 0, y0 + 110);
+          gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, k === 1 ? th.glow : th.edge); gr.addColorStop(1, 'rgba(0,0,0,0)');
+          c.globalAlpha = 0.07; c.fillStyle = gr; c.beginPath(); c.moveTo(0, y0);
+          for (let x = 0; x <= W; x += 40) c.lineTo(x, y0 + Math.sin(x * 0.004 + ph) * 46 + Math.sin(x * 0.011 + ph * 2) * 18 - 60);
+          for (let x = W; x >= 0; x -= 40) c.lineTo(x, y0 + Math.sin(x * 0.004 + ph) * 46 + Math.sin(x * 0.011 + ph * 2) * 18 + 70);
+          c.closePath(); c.fill();
+        }
+        c.globalCompositeOperation = 'source-over';
+        // a banded moon low behind the skyline
+        const mx = 1380, my = 390, mr = 150;
+        const halo = c.createRadialGradient(mx, my, mr * 0.6, mx, my, mr * 2.6);
+        halo.addColorStop(0, th.glow); halo.addColorStop(1, 'rgba(0,0,0,0)');
+        c.globalAlpha = 0.22; c.fillStyle = halo; c.beginPath(); c.arc(mx, my, mr * 2.6, 0, TAU); c.fill();
+        c.globalAlpha = 1; c.save(); c.beginPath(); c.arc(mx, my, mr, 0, TAU); c.clip();
+        const body = c.createLinearGradient(mx - mr, my - mr, mx + mr, my + mr);
+        body.addColorStop(0, shade(th.glow, 0.55)); body.addColorStop(0.5, shade(th.glow, 0.05)); body.addColorStop(1, shade(th.glow, -0.55));
+        c.fillStyle = body; c.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+        c.fillStyle = th.sky[1];
+        for (let k = 0; k < 7; k++) { c.globalAlpha = 0.1 + r() * 0.14; c.fillRect(mx - mr, my - mr + r() * mr * 2, mr * 2, 5 + r() * 16); }
+        c.restore(); c.globalAlpha = 1;
+        // two far ridges, hazed
+        for (let k = 0; k < 2; k++) {
+          const base = H * (0.6 + k * 0.07); let y = base;
+          c.beginPath(); c.moveTo(0, H);
+          for (let x = 0; x <= W; x += 48) { y = clamp(y + (r() - 0.5) * (k ? 60 : 90), base - 110, base + 50); c.lineTo(x, y); }
+          c.lineTo(W, H); c.closePath();
+          c.globalAlpha = k ? 0.75 : 0.5; c.fillStyle = th.far; c.fill();
+        }
         c.globalAlpha = 1;
-        // a low moon behind the skyline
-        const m = c.createRadialGradient(1380, 380, 20, 1380, 380, 210);
-        m.addColorStop(0, '#fff'); m.addColorStop(0.5, th.glow); m.addColorStop(1, 'rgba(0,0,0,0)');
-        c.globalAlpha = 0.55; c.fillStyle = m; c.beginPath(); c.arc(1380, 380, 210, 0, TAU); c.fill(); c.globalAlpha = 1;
+        const haze = c.createLinearGradient(0, H * 0.5, 0, H * 0.86);
+        haze.addColorStop(0, 'rgba(0,0,0,0)'); haze.addColorStop(1, th.sky[2]);
+        c.globalAlpha = 0.55; c.fillStyle = haze; c.fillRect(0, H * 0.5, W, H * 0.5); c.globalAlpha = 1;
       });
       mid = gfx.layer(W, 560, (c, w, hh) => {
-        // two rows of towers; edges wrap so the layer tiles
+        // two rows of towers; nothing crosses the right edge, so the layer tiles
         for (let layer = 0; layer < 2; layer++) {
           let x = 0;
-          c.fillStyle = layer ? th.fill : th.far;
-          while (x < w) {
-            const bw = 70 + r() * 150, bh = (layer ? 120 : 220) + r() * (layer ? 190 : 280);
-            c.globalAlpha = 1; c.fillStyle = layer ? th.fill : th.far;
-            c.fillRect(x, hh - bh, bw, bh);
-            c.globalAlpha = layer ? 0.5 : 0.28; c.fillStyle = th.edge; c.fillRect(x, hh - bh, bw, 3);
-            c.fillStyle = layer ? th.glow : '#fff';
-            for (let i = 0; i < 7; i++) { c.globalAlpha = 0.12 + r() * 0.3; c.fillRect(x + 10 + r() * (bw - 26), hh - bh + 16 + r() * (bh - 30), 8, 12); }
+          const wall = layer ? th.fill : th.far;
+          while (x < w - 60) {
+            const bw = Math.min(w - x, 70 + r() * 150), bh = (layer ? 120 : 220) + r() * (layer ? 190 : 280), top = hh - bh;
+            const gr = c.createLinearGradient(0, top, 0, hh); gr.addColorStop(0, shade(wall, 0.1)); gr.addColorStop(1, wall);
+            c.globalAlpha = 1; c.fillStyle = gr; c.fillRect(x, top, bw, bh);
+            if (r() < 0.4) { const sw = bw * (0.3 + r() * 0.3); c.fillRect(x + (bw - sw) / 2, top - 22 - r() * 30, sw, 60); }
+            if (r() < 0.5) { c.fillRect(x + bw * (0.2 + r() * 0.6), top - 40 - r() * 50, 3, 100); }
+            c.globalAlpha = layer ? 0.55 : 0.3; c.fillStyle = th.edge; c.fillRect(x, top, bw, 3);
+            // windows in a grid, a few of them lit
+            const cols = Math.floor((bw - 16) / 14), rows = Math.floor((bh - 24) / 20);
+            for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) {
+              const q = r();
+              if (q > 0.34) continue;
+              c.globalAlpha = q < 0.08 ? 0.7 : 0.14; c.fillStyle = q < 0.04 ? th.edge : q < 0.08 ? th.glow : '#fff';
+              c.fillRect(x + 10 + i * 14, top + 16 + j * 20, 7, 10);
+            }
             x += bw + (r() < 0.3 ? 20 + r() * 50 : 0);
           }
         }
         c.globalAlpha = 1;
+      });
+      near = gfx.layer(W, 420, (c, w, hh) => {
+        // works in the foreground of the skyline: tanks, gantries, pipe runs, sagging cables
+        const dark = shade(th.fill, -0.35);
+        c.fillStyle = dark; c.strokeStyle = dark;
+        let x = 40;
+        while (x < w - 260) {
+          const kind = r();
+          if (kind < 0.35) {
+            const tw = 90 + r() * 70, thh = 120 + r() * 110;
+            c.beginPath(); if (c.roundRect) c.roundRect(x, hh - thh, tw, thh + 20, [tw / 2, tw / 2, 0, 0]); else c.rect(x, hh - thh, tw, thh); c.fill();
+            c.fillRect(x - 8, hh - thh * 0.55, tw + 16, 6); c.fillRect(x + tw / 2 - 2, hh - thh - 34, 4, 40);
+            c.globalAlpha = 0.8; c.fillStyle = th.glow; c.fillRect(x + tw / 2 - 3, hh - thh - 38, 6, 6); c.globalAlpha = 1; c.fillStyle = dark;
+            x += tw + 60 + r() * 160;
+          } else if (kind < 0.7) {
+            const gw2 = 160 + r() * 120, gh = 150 + r() * 150;
+            c.lineWidth = 6; c.beginPath();
+            c.moveTo(x, hh); c.lineTo(x, hh - gh); c.lineTo(x + gw2, hh - gh); c.lineTo(x + gw2, hh);
+            for (let k = 0; k < 4; k++) { const y0 = hh - gh + k * gh / 4, y1 = y0 + gh / 4; c.moveTo(x, y0); c.lineTo(x + gw2, y1); c.moveTo(x + gw2, y0); c.lineTo(x, y1); }
+            c.stroke();
+            c.fillRect(x - 30, hh - gh - 8, gw2 + 90, 10);
+            c.globalAlpha = 0.7; c.fillStyle = th.edge; c.fillRect(x + gw2 + 50, hh - gh + 2, 8, 5); c.globalAlpha = 1; c.fillStyle = dark;
+            x += gw2 + 120 + r() * 160;
+          } else {
+            const pw = 220 + r() * 160, py = hh - 60 - r() * 90;
+            c.fillRect(x, py, pw, 16); c.fillRect(x, py + 26, pw, 9);
+            for (let k = 0; k <= 3; k++) c.fillRect(x + k * pw / 3 - 5, py - 6, 10, hh - py + 6);
+            x += pw + 80 + r() * 140;
+          }
+        }
+        c.lineWidth = 2.5; c.globalAlpha = 0.9;
+        for (let k = 0; k < 5; k++) { const x0 = r() * (w - 500), y0 = hh - 200 - r() * 160, sp = 300 + r() * 180; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo(x0 + sp / 2, y0 + 70 + r() * 50, x0 + sp, y0 + (r() - 0.5) * 60); c.stroke(); }
+        c.globalAlpha = 1;
+      });
+      /* ground tiles, drawn once: a capped top tile and three kinds of plating */
+      tiles = gfx.layer(TS * 4, TS, (c) => {
+        const base = shade(th.fill, 0.07), lite = shade(th.fill, 0.2), dk = shade(th.fill, -0.4);
+        for (let v = 0; v < 4; v++) {
+          const X = v * TS;
+          const gr = c.createLinearGradient(0, 0, 0, TS); gr.addColorStop(0, v === 0 ? lite : base); gr.addColorStop(1, th.fill);
+          c.fillStyle = gr; c.fillRect(X, 0, TS, TS);
+          // a plate set into the block, with a lit upper edge and a shadowed lower one
+          c.fillStyle = dk; c.fillRect(X + 8, 10, TS - 16, TS - 18);
+          c.fillStyle = shade(th.fill, 0.04); c.fillRect(X + 10, 12, TS - 20, TS - 22);
+          c.globalAlpha = 0.22; c.fillStyle = th.edge; c.fillRect(X + 10, 12, TS - 20, 2); c.globalAlpha = 1;
+          c.fillStyle = lite; for (const [rx, ry] of [[16, 18], [TS - 20, 18], [16, TS - 20], [TS - 20, TS - 20]]) c.fillRect(X + rx, ry, 4, 4);
+          if (v === 0) {
+            // the walking surface: a bright lip and the shadow it throws
+            const cap = c.createLinearGradient(0, 0, 0, 16); cap.addColorStop(0, shade(th.edge, -0.25)); cap.addColorStop(1, shade(th.fill, 0.28));
+            c.fillStyle = cap; c.fillRect(X, 0, TS, 14);
+            const sh = c.createLinearGradient(0, 14, 0, 44); sh.addColorStop(0, 'rgba(0,0,0,0.45)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
+            c.fillStyle = sh; c.fillRect(X, 14, TS, 30);
+            c.globalAlpha = 0.5; c.fillStyle = th.edge; for (let k = 0; k < 3; k++) c.fillRect(X + 18 + k * 34, 22, 16, 3); c.globalAlpha = 1;
+          } else if (v === 2) {
+            c.fillStyle = dk; for (let k = 0; k < 4; k++) c.fillRect(X + 26, 34 + k * 16, TS - 52, 7);
+            c.globalAlpha = 0.35; c.fillStyle = th.glow; for (let k = 0; k < 4; k++) c.fillRect(X + 26, 40 + k * 16, TS - 52, 1.5); c.globalAlpha = 1;
+          } else if (v === 3) {
+            c.fillStyle = dk; c.fillRect(X + 40, 44, 40, 30);
+            c.globalAlpha = 0.9; c.fillStyle = th.glow; c.fillRect(X + 46, 50, 10, 6); c.fillStyle = th.edge; c.fillRect(X + 62, 50, 10, 6); c.globalAlpha = 0.5; c.fillRect(X + 46, 62, 26, 3); c.globalAlpha = 1;
+          }
+        }
       });
     }
 
@@ -377,6 +485,18 @@
       c.drawImage(far, 0, 0);
       const ox = -((cam * 0.27) % W), oy = H - 620 + (H - VH - camY) * 0.25;
       c.drawImage(mid, ox, oy); c.drawImage(mid, ox + W, oy);
+      const nx = -((cam * 0.5) % W), ny = H - 440 + (H - VH - camY) * 0.42;
+      c.drawImage(near, nx, ny); c.drawImage(near, nx + W, ny);
+      // ground mist, and motes drifting on the wind
+      const mist = c.createLinearGradient(0, H - 420, 0, H);
+      mist.addColorStop(0, 'rgba(0,0,0,0)'); mist.addColorStop(1, th.sky[2]);
+      c.globalAlpha = 0.42; c.fillStyle = mist; c.fillRect(0, H - 420, W, 420);
+      c.fillStyle = th.edge;
+      for (const m of motes) {
+        const mx = ((m.x - cam * m.z * 0.6 + g.time * 14 * m.z) % W + W) % W, my = (m.y + Math.sin(g.time * 0.7 + m.ph) * 26 + H) % H;
+        c.globalAlpha = 0.1 + 0.25 * m.z * (0.6 + 0.4 * Math.sin(g.time * 2 + m.ph)); c.fillRect(mx, my, 2 + m.z * 3, 2 + m.z * 3);
+      }
+      c.globalAlpha = 1;
 
       c.save(); c.scale(Z, Z); c.translate(-cam, -camY);
       // drops fall away into the dark
@@ -384,17 +504,17 @@
       pit.addColorStop(0, 'rgba(3,2,10,0)'); pit.addColorStop(0.75, 'rgba(3,2,10,0.94)');
       c.fillStyle = pit; c.fillRect(cam - 4, H - 330, VW + 8, 334);
       const x0 = Math.max(0, Math.floor(cam / T) - 1), x1 = Math.min(L.len - 1, Math.floor((cam + VW) / T) + 1);
-      // ground: dark blocks, then a neon line along every open top and side
-      c.fillStyle = th.fill; c.beginPath();
+      // ground: plated blocks that darken with depth, then a neon line along every open top and side
       for (let tx = x0; tx <= x1; tx++) {
-        let run = -1;
-        for (let ty = 0; ty <= ROWS; ty++) {
-          const s = ty < ROWS && L.t[tx * ROWS + ty] === 1;
-          if (s && run < 0) run = ty;
-          if (!s && run >= 0) { c.rect(tx * T, run * T, T + 0.5, (ty - run) * T); run = -1; }
+        let depth = 0;
+        for (let ty = 0; ty < ROWS; ty++) {
+          if (L.t[tx * ROWS + ty] !== 1) { depth = 0; continue; }
+          const h = (tx * 7919 + ty * 104729) % 11, v = depth === 0 ? 0 : h === 3 ? 2 : h === 7 ? 3 : 1;
+          c.drawImage(tiles, v * TS, 0, TS, TS, tx * T, ty * T, T + 0.5, T + 0.5);
+          if (depth > 1) { c.fillStyle = 'rgba(3,2,10,' + Math.min(0.62, (depth - 1) * 0.13) + ')'; c.fillRect(tx * T, ty * T, T + 0.5, T + 0.5); }
+          depth++;
         }
       }
-      c.fill();
       c.beginPath();
       for (let tx = x0; tx <= x1; tx++) for (let ty = 0; ty < ROWS; ty++) {
         if (L.t[tx * ROWS + ty] !== 1) continue;
@@ -404,13 +524,9 @@
         if (tx < L.len - 1 && !solid(tx + 1, ty)) { c.moveTo(X + T, Y); c.lineTo(X + T, Y + T); }
         if (ty < ROWS - 1 && !solid(tx, ty + 1)) { c.moveTo(X, Y + T); c.lineTo(X + T, Y + T); }
       }
-      c.lineCap = 'round'; c.strokeStyle = th.edge; c.lineWidth = 5; c.stroke();
-      c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.6; c.stroke();
-      // faint seams inside the blocks
-      c.globalAlpha = 0.13; c.strokeStyle = th.edge; c.lineWidth = 2; c.beginPath();
-      for (let tx = x0; tx <= x1; tx++) for (let ty = 0; ty < ROWS; ty++) if (L.t[tx * ROWS + ty] === 1 && solid(tx, ty - 1)) { c.moveTo(tx * T + 8, ty * T); c.lineTo(tx * T + T - 8, ty * T); }
-      c.stroke(); c.globalAlpha = 1;
-
+      c.lineCap = 'round'; c.globalAlpha = 0.22; c.strokeStyle = th.edge; c.lineWidth = 12; c.stroke();
+      c.globalAlpha = 1; c.lineWidth = 4; c.stroke();
+      c.strokeStyle = 'rgba(255,255,255,0.7)'; c.lineWidth = 1.4; c.stroke();
       // spikes
       c.beginPath();
       for (let tx = x0; tx <= x1; tx++) for (let ty = 0; ty < ROWS; ty++) if (L.t[tx * ROWS + ty] === 2) {
