@@ -17,6 +17,9 @@
   let sel = 0, def = null, game = null;
   let veil = 1;                  // black fade over the canvas when the scene changes
   let downloads = null, wake = null, resetArmed = 0, toastT = 0, saving = false;
+  let dead = false;              // set when this copy of the arcade is shut down to make way for a newer one
+  let browsed = false, welcomed = false, tuneT = 0;   // arcade-screen music and announcer
+  const BOOT = window.AG_BOOT || null; window.AG_BOOT = null;   // left behind by Reload: what the last copy had selected
   const ctl = { mx: 0, my: 0, fire: false, alt: false, fireHit: false, altHit: false };
 
   /* ---------- layout: a 16:9 stage, 1rem = 10 stage pixels ---------- */
@@ -86,7 +89,7 @@
     }
     refreshScores();
     startDemo();
-    if (!quiet) sfx.move();
+    if (!quiet) { sfx.move(); browsed = true; tuneT = 0.42; }
   }
   /* up / down jump between volumes */
   function jumpVolume(dir) {
@@ -99,13 +102,16 @@
     AG.demo = true; fx.reset(); veil = 1;
     gfx.bloomK = def.bloom === undefined ? 1 : def.bloom;
     game = def.create();
-    audio.music.duck = 1; audio.music.play('menu');
+    // the arcade's own theme plays until the player starts browsing; after that each game brings its own track
+    audio.music.duck = 1;
+    if (!browsed) audio.music.play('menu'); else if (tuneT <= 0) audio.music.play(def.music);
   }
 
   /* ---------- game lifecycle ---------- */
   function setState(s) { state = s; stage.dataset.state = s; }
   function play() {
     closeModal(true);
+    browsed = true; welcomed = true; tuneT = 0; audio.hush();
     AG.demo = false; fx.reset(); veil = 1;
     gfx.bloomK = def.bloom === undefined ? 1 : def.bloom;
     game = def.create();
@@ -122,6 +128,7 @@
     setState('paused'); input.rumbleStop();
     audio.music.duck = 0.35;
     $('pause-game').textContent = def.title;
+    $('pause-reload').hidden = !canReload();
     renderSettings();
     openModal('pause', resume);
     sfx.back();
@@ -183,16 +190,17 @@
       case 'restart': case 'again': play(); break;
       case 'settings': openSettings(); break;
       case 'quit': quit(); break;
+      case 'reload': reloadArcade(); break;
       case 'close': modal.back(); break;
     }
   }
-  document.addEventListener('click', e => {
+  AG.on(document, 'click', e => {
     const b = e.target.closest('[data-nav]');
     if (!b || !modal) return;
     const i = modal.items.indexOf(b);
     if (i >= 0) { focusItem(i); activate(b); }
   });
-  document.addEventListener('pointermove', e => {
+  AG.on(document, 'pointermove', e => {
     if (!modal || e.pointerType !== 'mouse') return;
     const b = e.target.closest && e.target.closest('[data-nav]');
     const i = b ? modal.items.indexOf(b) : -1;
@@ -203,6 +211,7 @@
   function openSettings() {
     const parent = modal;
     $('set-offline-row').hidden = !canSaveOffline();
+    $('set-reload-row').hidden = !canReload();
     refreshInstall();
     resetArmed = 0;
     renderSettings();
@@ -216,6 +225,7 @@
     for (const el of document.querySelectorAll('[data-val="sfxOn"]')) onOff(el, s.sfxOn !== false);
     $('set-music').innerHTML = meter(s.music);
     $('set-sfx').innerHTML = meter(s.sfx);
+    $('set-voice').textContent = s.voice !== false ? 'On' : 'Off';
     $('set-rumble').textContent = ['Off', 'Light', 'Full'][s.rumble] + (input.pad && !input.canRumble() ? ' (this controller has no rumble)' : '');
     $('set-prompts').textContent = s.prompts === 'keys' ? 'Keyboard' : 'Xbox controller';
     $('set-bloom').textContent = s.bloom ? 'On' : 'Off (faster)';
@@ -236,6 +246,9 @@
       s[key] = s[key] === false;
       if (s[key] && s[volKey] === 0) s[volKey] = 6;
       audio.applyVolumes(); sfx.move();
+    } else if (key === 'voice') {
+      s.voice = s.voice === false; sfx.move();
+      if (s.voice) audio.say(state === 'menu' && def ? def.id : 'welcome'); else audio.hush();
     } else if (key === 'rumble') {
       s.rumble = (s.rumble + dir + 3) % 3; sfx.move();
       input.rumbleStop(); input.rumble(0.8, 0.8, 220, true);
@@ -245,6 +258,7 @@
     else if (key === 'fs') { toggleFullscreen(); sfx.move(); }
     else if (key === 'offline') { if (pressed) saveOffline(); }
     else if (key === 'install') { if (pressed) installApp(); }
+    else if (key === 'reload') { if (pressed) reloadArcade(); }
     else if (key === 'reset') {
       if (!pressed) return;
       if (resetArmed) { AG.scores.reset(); resetArmed = 0; refreshScores(); toast('Best scores cleared'); sfx.back(); }
@@ -270,8 +284,8 @@
     if (modal && modal.id === 'settings') renderSettings();
     layout();
   }
-  document.addEventListener('fullscreenchange', onFsChange);
-  document.addEventListener('webkitfullscreenchange', onFsChange);
+  AG.on(document, 'fullscreenchange', onFsChange);
+  AG.on(document, 'webkitfullscreenchange', onFsChange);
 
   /* keep the handheld's screen awake during play (ignored where not allowed) */
   function holdWake() { try { if (navigator.wakeLock && !wake) navigator.wakeLock.request('screen').then(w => { wake = w; w.addEventListener('release', () => { wake = null; }); }).catch(() => {}); } catch (e) { /* ignore */ } }
@@ -334,12 +348,66 @@
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.register('sw.js').catch(() => {});
     navigator.serviceWorker.ready.then(() => { swReady = true; refreshChips(); }).catch(() => {});
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) toast('An update has been saved. It loads the next time you open the arcade.'); });
-    addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; refreshInstall(); });
-    addEventListener('appinstalled', () => { installEvt = null; refreshInstall(); toast('Installed. Open Afterglow Arcade from your apps and it launches full screen.'); });
+    AG.on(navigator.serviceWorker, 'controllerchange', () => { if (hadController && !reloading) toast('New games are saved. Choose Reload arcade in the pause menu or Settings to load them.'); });
+    AG.on(window, 'beforeinstallprompt', e => { e.preventDefault(); installEvt = e; refreshInstall(); });
+    AG.on(window, 'appinstalled', () => { installEvt = null; refreshInstall(); toast('Installed. Open Afterglow Arcade from your apps and it launches full screen.'); });
   }
   if (inArtifact()) {
     window.claude.use('downloads').then(d => { downloads = d || null; $('btn-offline').hidden = !canSaveOffline(); }).catch(() => {});
+  }
+
+  /* ---------- reload: fetch the newest arcade and start it inside this same page, so full screen is kept ---------- */
+  const BUILD = (document.querySelector('meta[name="ag-build"]') || {}).content || '';
+  let reloading = false;
+  function canReload() { return !OFFLINE_COPY && !inArtifact() && /^https?:$/.test(location.protocol); }
+  /* have the service worker fetch and save the newest files first, so the copy it hands back is the new one */
+  async function freshenSaved() {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return;
+    await reg.update();
+    const w = reg.installing || reg.waiting;
+    if (!w) return;
+    toast('Downloading new games\u2026');
+    await new Promise((ok, no) => {
+      const check = () => { if (w.state === 'activated') ok(); else if (w.state === 'redundant') no(new Error('update failed')); };
+      w.addEventListener('statechange', check); check();
+      setTimeout(() => no(new Error('update timed out')), 240000);
+    });
+  }
+  async function reloadArcade() {
+    if (reloading || !canReload()) return;
+    reloading = true;
+    toast('Looking for new games\u2026');
+    try {
+      if (HOSTED) await freshenSaved();
+      const res = await fetch('./?fresh=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+      const meta = doc.querySelector('meta[name="ag-build"]'), tpl = doc.getElementById('shell-template');
+      const scripts = Array.from(doc.querySelectorAll('script[data-app]')), styles = Array.from(doc.querySelectorAll('style[data-app]'));
+      if (!meta || !tpl || !scripts.length || !styles.length) throw new Error('unexpected page');
+      if (dead) return;
+      if (meta.content === BUILD) { reloading = false; toast('You already have the newest arcade \u00b7 ' + AG.games.length + ' games'); return; }
+      swapIn(meta.content, tpl, styles, scripts);
+    } catch (e) {
+      reloading = false;
+      toast(navigator.onLine === false ? 'No connection. New games need the internet: try again when you are online.' : 'Could not load the newest arcade just now. Try again in a moment.');
+    }
+  }
+  /* shut this copy down, put the new page's styles, markup and scripts in its place, and let it boot */
+  function swapIn(build, tpl, styles, scripts) {
+    const old = window.AG;
+    try {
+      window.AG_BOOT = { sel: def ? def.id : null };
+      AG.shutdown();
+      for (const s of Array.from(document.querySelectorAll('style[data-app]'))) s.remove();
+      for (const s of styles) { const n = document.createElement('style'); n.setAttribute('data-app', ''); n.textContent = s.textContent; document.head.appendChild(n); }
+      const m = document.querySelector('meta[name="ag-build"]'); if (m) m.content = build;
+      document.body.textContent = '';
+      const t = document.createElement('template'); t.id = 'shell-template'; t.innerHTML = tpl.innerHTML; document.body.appendChild(t);
+      for (const s of scripts) { const n = document.createElement('script'); n.setAttribute('data-app', ''); n.textContent = s.textContent; document.body.appendChild(n); }
+      if (window.AG === old || !window.AG.shell) throw new Error('the new arcade did not start');
+    } catch (e) { location.reload(); }
   }
 
   /* ---------- status chips and toast ---------- */
@@ -361,16 +429,18 @@
   input.onDevice = refreshChips;
   input.onPadPress = () => { audio.unlock(); };
   audio.onUnlock = refreshChips;
-  addEventListener('online', refreshChips); addEventListener('offline', refreshChips);
-  addEventListener('gamepadconnected', refreshChips); addEventListener('gamepaddisconnected', () => { refreshChips(); if (state === 'playing') pause(); });
-  const unlock = () => { audio.unlock(); setTimeout(refreshChips, 150); };
-  addEventListener('pointerdown', unlock); addEventListener('keydown', unlock);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (state === 'playing') pause(); audio.suspend(); } else audio.unlock(); });
-  addEventListener('blur', () => { if (state === 'playing') pause(); });
+  AG.on(window, 'online', refreshChips); AG.on(window, 'offline', refreshChips);
+  AG.on(window, 'gamepadconnected', refreshChips); AG.on(window, 'gamepaddisconnected', () => { refreshChips(); if (state === 'playing') pause(); });
+  const unlock = () => { audio.unlock(); setTimeout(() => { if (!dead) refreshChips(); }, 150); };
+  AG.on(window, 'pointerdown', unlock); AG.on(window, 'keydown', unlock);
+  AG.on(document, 'visibilitychange', () => { if (document.hidden) { if (state === 'playing') pause(); audio.suspend(); } else audio.unlock(); });
+  AG.on(window, 'blur', () => { if (state === 'playing') pause(); });
+  AG.onShutdown(() => { dead = true; releaseWake(); });
 
   /* ---------- frame loop ---------- */
   let last = 0;
   function frame(now) {
+    if (dead) return;
     requestAnimationFrame(frame);
     let dt = (now - last) / 1000; last = now;
     if (!(dt > 0)) dt = 1 / 60;
@@ -389,6 +459,11 @@
       else if (input.hit.settings) { sfx.select(); openSettings(); }
       else if (input.hit.offline) saveOffline();
     } else if (state === 'playing' && input.hit.pause) pause();
+    if (state === 'menu') {
+      // a greeting once sound is allowed, then each game's name and track a beat after the player lands on it
+      if (!welcomed && !audio.locked) { welcomed = true; if (!browsed) audio.say('welcome'); }
+      if (tuneT > 0) { tuneT -= dt; if (tuneT <= 0) { audio.music.play(def.music); welcomed = true; audio.say(def.id); } }
+    }
 
     // advance the game: live when playing, self-playing behind the menu, frozen under an overlay
     const running = (state === 'playing' || state === 'menu') && game;
@@ -413,7 +488,7 @@
   /* ---------- boot ---------- */
   gfx.init($('screen'));
   layout();
-  addEventListener('resize', layout);
+  AG.on(window, 'resize', layout);
   applyPrompts();
   buildRail();
   $('btn-play').addEventListener('click', play);
@@ -424,9 +499,13 @@
   $('btn-install').addEventListener('click', installApp);
   refreshInstall();
   if (document.fonts && document.fonts.load) { document.fonts.load('800 40px Unbounded'); document.fonts.load('700 20px "Chakra Petch"'); document.fonts.load('500 20px "Chakra Petch"'); }
-  select(0, true);
+  if (BOOT) { browsed = true; welcomed = true; }
+  select(Math.max(0, AG.games.findIndex(d => BOOT && d.id === BOOT.sel)), true);
+  onFsChange();
   refreshChips();
-  setInterval(refreshChips, 2000);
-  AG.shell = { play, pause, quit, select, toast, offlineHtml: buildOfflineHtml, audioPack, get state() { return state; }, get game() { return game; } };
+  AG.every(refreshChips, 2000);
+  if (BOOT) { audio.unlock(); toast('Arcade reloaded \u00b7 ' + AG.games.length + ' games'); }
+  AG.shell = { play, pause, quit, select, toast, reload: reloadArcade, offlineHtml: buildOfflineHtml, audioPack, get state() { return state; }, get game() { return game; } };
   requestAnimationFrame(t => { last = t; requestAnimationFrame(frame); });
+  if (BOOT) setTimeout(() => { if (!dead) audio.unlock(); }, 300);
 })();

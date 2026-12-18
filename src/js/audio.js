@@ -98,10 +98,11 @@
   /* ---- recorded effects and music ----
      Files in audio/ (made with ElevenLabs). The offline copy carries them inline as window.AG_AUDIO.
      Everything still works without them: effects fall back to the synth, music to the sequencer below. */
-  const MUSIC_FILES = ['menu', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember', 'lancer', 'prism', 'brine', 'apex', 'skyline'];
+  const MUSIC_FILES = ['menu', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember', 'lancer', 'prism', 'brine', 'apex', 'skyline', 'beat'];
+  const VOICE_FILES = ['welcome', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember', 'lancer', 'prism', 'brine', 'apex', 'skyline', 'beat'];
   const SAMPLES = { boom: 'sfx-boom', bigBoom: 'sfx-bigboom', power: 'sfx-power', clear: 'sfx-clear', over: 'sfx-over' };
   const src = name => (window.AG_AUDIO && window.AG_AUDIO[name]) || ('audio/' + name + '.mp3');
-  audio.files = MUSIC_FILES.concat(Object.values(SAMPLES));
+  audio.files = MUSIC_FILES.concat(Object.values(SAMPLES), VOICE_FILES.map(v => 'vo-' + v));
   const pools = {};
   function pool(key) {
     let p = pools[key];
@@ -123,6 +124,21 @@
     return true;
   }
   audio.preload = () => { if (AG.audioFiles) for (const k in SAMPLES) pool(k); };
+
+  /* ---- the announcer: one short spoken line at a time on the arcade screen (audio/vo-*.mp3) ---- */
+  let voiceEl = null, voiceDuck = 1;
+  const speaking = () => !!voiceEl && !voiceEl.paused && !voiceEl.ended;
+  audio.say = function (id) {
+    if (!AG.audioFiles || AG.settings.voice === false || VOICE_FILES.indexOf(id) < 0) return;
+    const level = sfxLevel();
+    if (!level) return;
+    if (!voiceEl) { voiceEl = new Audio(); voiceEl.preload = 'auto'; }
+    try {
+      voiceEl.pause(); voiceEl.src = src('vo-' + id); voiceEl.volume = clamp(level * 1.5, 0, 1);
+      const p = voiceEl.play(); if (p && p.then) p.then(() => { audio.lastSaid = id; }, () => {});
+    } catch (e) { /* no voice in this browser: the arcade stays quiet */ }
+  };
+  audio.hush = function () { if (voiceEl) { try { voiceEl.pause(); } catch (e) { /* ignore */ } } };
 
   /* ---- shared effects, so every game sounds like one cabinet ---- */
   const T = o => audio.tone(o), N = o => audio.noise(o);
@@ -284,7 +300,9 @@
   }
   function tick() {
     pump();
-    const level = musicLevel() * 0.75 * music.duck;
+    // the music steps back while the announcer speaks
+    voiceDuck = speaking() ? Math.max(0.38, voiceDuck - 0.16) : Math.min(1, voiceDuck + 0.05);
+    const level = musicLevel() * 0.75 * music.duck * voiceDuck;
     for (let i = 0; i < decks.length; i++) {
       const d = decks[i];
       if (d.gain !== d.target) d.gain = d.gain < d.target ? Math.min(d.target, d.gain + d.speed * 0.05) : Math.max(d.target, d.gain - d.speed * 0.05);
@@ -306,7 +324,7 @@
     if (music.id === id) return;
     music.id = id; music.rate = 1; music._step = 0;
     if (ctx) music._next = ctx.currentTime + 0.12;
-    if (!music._timer) music._timer = setInterval(tick, 50);
+    if (!music._timer) music._timer = AG.every(tick, 50);
     music.synth = !AG.audioFiles || !!failed[id] || MUSIC_FILES.indexOf(id) < 0;
     for (const d of decks) { d.target = 0; d.speed = 2.5; }
     if (!music.synth) { cur = 1 - cur; start(deck(cur), id, 2); }
@@ -317,6 +335,13 @@
     held = false;
     for (const d of decks) if (d.target === 1 && d.el.paused) { const p = d.el.play(); if (p && p.catch) p.catch(() => {}); }
   };
+
+  AG.onShutdown(() => {
+    for (const d of decks) { try { d.el.pause(); d.el.removeAttribute('src'); d.el.load(); } catch (e) { /* ignore */ } }
+    for (const k in pools) for (const a of pools[k].els) { try { a.pause(); } catch (e) { /* ignore */ } }
+    audio.hush();
+    if (ctx) { try { ctx.close(); } catch (e) { /* ignore */ } }
+  });
 
   /* ---- a continuous engine note for the racer: call every frame with rev 0..1 ---- */
   let engine = null;

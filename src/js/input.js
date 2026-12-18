@@ -39,15 +39,16 @@
     onPadPress: null
   };
 
-  addEventListener('keydown', e => {
+  AG.on(window, 'keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (BLOCK_DEFAULT.has(e.code)) e.preventDefault();
     if (e.repeat) return;
     keys.add(e.code); tapped.add(e.code);
     setDevice('keys');
   });
-  addEventListener('keyup', e => keys.delete(e.code));
-  addEventListener('blur', () => { keys.clear(); tapped.clear(); });
+  AG.on(window, 'keyup', e => keys.delete(e.code));
+  AG.on(window, 'blur', () => { keys.clear(); tapped.clear(); });
+  AG.onShutdown(() => { input.rumbleStop(); });
 
   function setDevice(d) {
     if (input.device === d) return;

@@ -31,11 +31,8 @@ const js = scripts.map(f => {
   return '<script data-app>\n/* ' + f + ' */\n' + code + '</script>';
 }).join('\n');
 
-const page = read('index.html').replace('/*CSS*/', () => css);
-const html = page.replace('<!--JS-->', () => js);
+let page = read('index.html').replace('/*CSS*/', () => css);
 mkdirSync(join(root, 'dist', 'audio'), { recursive: true });
-writeFileSync(join(root, 'dist', 'index.html'), html);
-console.log('dist/index.html', (html.length / 1024).toFixed(0) + ' KB');
 
 const tracks = readdirSync(src('audio')).filter(f => f.endsWith('.mp3')).sort();
 let bytes = 0;
@@ -48,10 +45,15 @@ mkdirSync(join(root, 'dist', 'icons'), { recursive: true });
 for (const f of icons) copyFileSync(src('site', 'icons', f), join(root, 'dist', 'icons', f));
 copyFileSync(src('site', 'manifest.webmanifest'), join(root, 'dist', 'manifest.webmanifest'));
 const files = ['./', 'manifest.webmanifest', ...icons.map(f => 'icons/' + f), ...tracks.map(f => 'audio/' + f)];
-const hash = createHash('sha256').update(html).update(read('site', 'sw.js')).update(read('site', 'manifest.webmanifest'));
+const hash = createHash('sha256').update(page).update(js).update(read('site', 'sw.js')).update(read('site', 'manifest.webmanifest'));
 for (const f of tracks) hash.update(readFileSync(src('audio', f)));
 for (const f of icons) hash.update(readFileSync(src('site', 'icons', f)));
 const version = hash.digest('hex').slice(0, 12);
+// the page carries its build id, so Reload can tell whether the site has anything newer
+page = page.replace('__BUILD__', version);
+const html = page.replace('<!--JS-->', () => js);
+writeFileSync(join(root, 'dist', 'index.html'), html);
+console.log('dist/index.html', (html.length / 1024).toFixed(0) + ' KB');
 writeFileSync(join(root, 'dist', 'sw.js'), read('site', 'sw.js').replace('__VERSION__', version).replace('__FILES__', JSON.stringify(files)));
 console.log('dist/sw.js', 'version ' + version + ', ' + files.length + ' files saved for offline');
 

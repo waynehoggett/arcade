@@ -163,7 +163,7 @@ button.hint:hover { color: var(--text); }
   font-family: var(--display); font-weight: 800; font-size: 9rem; line-height: 1; text-transform: uppercase; letter-spacing: -0.02em; padding-bottom: 2rem;
   text-shadow: 0 0.7rem 0 rgba(var(--accent-rgb), 0.5), 0 1.4rem 0 rgba(var(--accent-rgb), 0.24), 0 2.1rem 0 rgba(var(--accent-rgb), 0.1);
 }
-.panel.wide h2 { font-size: 6.4rem; }
+.panel.wide h2 { font-size: 5.6rem; }
 .list { display: grid; gap: 0.6rem; }
 .list button {
   display: flex; justify-content: space-between; align-items: center; gap: 3rem;
@@ -171,7 +171,7 @@ button.hint:hover { color: var(--text); }
   border-left: 0.8rem solid transparent;
 }
 .list.rows { gap: 0.3rem; }
-.list.rows button { font-size: 2.7rem; padding: 0.75rem 2.4rem; }
+.list.rows button { font-size: 2.6rem; padding: 0.55rem 2.4rem; }
 .list button.focus { color: #fff; background: rgba(var(--accent-rgb), 0.22); border-left-color: var(--accent); }
 .list .val { display: inline-flex; align-items: center; gap: 1.4rem; font-size: 2.5rem; color: inherit; font-variant-numeric: tabular-nums; }
 .list .val.off { color: #ff8d98; }

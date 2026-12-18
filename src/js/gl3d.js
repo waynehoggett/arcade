@@ -281,6 +281,7 @@
     }
   };
   G3.ok = init();
+  AG.onShutdown(() => { try { const x = gl && gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { /* ignore */ } gl = null; });
 
   /* ---- world-space particles, drawn on the 2D canvas over the 3D frame (spray, smoke, sparks, debris) ---- */
   const PT = { x: 0, y: 0, s: 0, vis: false };

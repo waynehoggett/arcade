@@ -41,7 +41,9 @@ On-screen prompts show Xbox buttons by default (Settings > Button prompts switch
 | Full screen | View | F |
 | Save offline copy (arcade screen) | X | L |
 
-The pause menu has **Music** and **Sound effects** switches; Settings adds separate volumes, rumble strength
+On the arcade screen an announcer names each game and its own music track fades in as you land on it.
+The pause menu has **Music** and **Sound effects** switches and **Reload arcade**; Settings adds separate volumes,
+the announcer switch, rumble strength
 (Off, Light, Full), glow, screen shake and full-screen options. Rumble uses the Gamepad API's dual-rumble effect.
 Best scores and settings are kept in the browser's local storage.
 
@@ -52,10 +54,16 @@ command `npx wrangler deploy`). On its own URL the arcade registers `sw.js`, whi
 on first visit so later visits work with no connection, and `manifest.webmanifest` lets the browser install it as
 an app that launches full screen. Neither is used inside a frame or from a saved file.
 
+**Reload arcade** (pause menu and Settings) asks the service worker for the newest files, then shuts the running
+copy down and starts the new page's styles, markup and scripts inside the same document, so the browser stays
+in full screen. `build.mjs` stamps each page with a build id (`<meta name="ag-build">`); if the site has the
+same id, nothing is reloaded. Long-lived listeners and timers go through `AG.on` and `AG.every` in `core.js`
+so `AG.shutdown()` can remove them.
+
 ## Sound
 
-Music (one looping track per game plus the arcade screen) and the larger effects are MP3s in `src/audio/`,
-generated with ElevenLabs. Small effects (shots, jumps, pickups, menu blips) and the racer's engine note are
+Music (one looping track per game plus the arcade screen), the announcer's lines (`vo-*.mp3`) and the larger
+effects are MP3s in `src/audio/`, generated with ElevenLabs. Small effects (shots, jumps, pickups, menu blips) and the racer's engine note are
 synthesised live with Web Audio, and every recorded sound has a synthesised fallback.
 
 ## Build

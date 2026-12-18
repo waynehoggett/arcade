@@ -8,6 +8,21 @@
     audioFiles: true       // recorded music and effects ship beside the page (audio/*.mp3)
   };
 
+  /* ---- lifetime: long-lived listeners and timers are registered here, so the arcade can be shut down cleanly
+     and a newer copy started in the same page (Reload in the pause menu) without leaving full screen ---- */
+  const hooks = [], timers = [], closers = [];
+  AG.dead = false;
+  AG.on = (target, type, fn, opts) => { target.addEventListener(type, fn, opts); hooks.push([target, type, fn, opts]); };
+  AG.every = (fn, ms) => { const id = setInterval(fn, ms); timers.push(id); return id; };
+  AG.onShutdown = fn => { closers.push(fn); };
+  AG.shutdown = () => {
+    AG.dead = true;
+    for (const [target, type, fn, opts] of hooks) { try { target.removeEventListener(type, fn, opts); } catch (e) { /* ignore */ } }
+    for (const id of timers) clearInterval(id);
+    for (const fn of closers) { try { fn(); } catch (e) { /* ignore */ } }
+    hooks.length = timers.length = closers.length = 0;
+  };
+
   const TAU = Math.PI * 2;
   AG.u = {
     TAU,
@@ -37,7 +52,7 @@
 
   /* ---- saved data (this browser only) ---- */
   const KEY = 'afterglow-arcade.v1';
-  const defaults = { music: 7, sfx: 8, musicOn: true, sfxOn: true, rumble: 2, bloom: true, shake: true, autofs: true, prompts: 'xbox' };
+  const defaults = { music: 7, sfx: 8, musicOn: true, sfxOn: true, rumble: 2, bloom: true, shake: true, autofs: true, prompts: 'xbox', voice: true };
   let data = { settings: {}, scores: {} };
   try {
     const raw = localStorage.getItem(KEY);

@@ -227,7 +227,7 @@
         if (g.phaseT > 1.7) { g.phase = 'play'; g.phaseT = 0; }
       } else if (g.phase === 'play') {
         g.speed = (44 + g.wave * 7) * (1 + 4.4 * (1 - frac) * (1 - frac));
-        AG.audio.music.rate = 1 + 0.32 * (1 - frac);
+        if (!AG.demo) AG.audio.music.rate = 1 + 0.32 * (1 - frac);
         let minC = COLS, maxC = -1, low = 0;
         for (const e of g.enemies) if (e.alive && e.state !== 'dive') { if (e.col < minC) minC = e.col; if (e.col > maxC) maxC = e.col; if (e.row > low) low = e.row; }
         if (maxC >= 0) {

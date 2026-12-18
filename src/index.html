@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <title>Afterglow Arcade</title>
-<meta name="claude:search" content="Afterglow Arcade is a full-screen arcade of eleven original games with recorded music and sound effects, grouped by era. Volume 1, early console era: Lumen Siege (formation shooter), Deepwatch (submarine rescue shooter with an oxygen gauge) and Torrent Run (river-run jet shooter with fuel pickups). Volume 2, 16-bit era: Sparkrunner (side-scrolling platformer), Redline Dusk (checkpoint road racer), Emberkeep (top-down dungeon action), Comet Lancer (side-scrolling space shooter) and Prism Drop (falling-gem puzzler). Volume 3, 32-bit era in low-poly 3D: Brinebound (ship combat adventure), Apex Drift (circuit drift racer) and Skyline Dash (rooftop platformer). Built for an Xbox-style controller with rumble, shows Xbox button prompts, has music and sound switches in the pause menu, saves best scores, and can save an offline copy.">
+<meta name="claude:search" content="Afterglow Arcade is a full-screen arcade of eleven original games with recorded music and sound effects, grouped by era. Volume 1, early console era: Lumen Siege (formation shooter), Deepwatch (submarine rescue shooter with an oxygen gauge) and Torrent Run (river-run jet shooter with fuel pickups). Volume 2, 16-bit era: Sparkrunner (side-scrolling platformer), Redline Dusk (checkpoint road racer), Emberkeep (top-down dungeon action), Comet Lancer (side-scrolling space shooter) and Prism Drop (falling-gem puzzler). Volume 3, 32-bit era in low-poly 3D: Brinebound (ship combat adventure), Apex Drift (circuit drift racer) and Skyline Dash (rooftop platformer). An announcer names each game on the arcade screen and each has its own music. Built for an Xbox-style controller with rumble, shows Xbox button prompts, has music and sound switches in the pause menu, saves best scores, and can save an offline copy.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#05030f">
+<meta name="ag-build" content="__BUILD__">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <style data-app>
@@ -60,6 +61,7 @@
             <button type="button" data-nav data-set="musicOn"><span>Music</span><span class="val" data-val="musicOn">On</span></button>
             <button type="button" data-nav data-set="sfxOn"><span>Sound effects</span><span class="val" data-val="sfxOn">On</span></button>
             <button type="button" data-nav data-act="settings">More settings</button>
+            <button type="button" data-nav data-act="reload" id="pause-reload"><span>Reload arcade</span><span class="val">Gets new games, ends this run</span></button>
             <button type="button" data-nav data-act="quit">Back to arcade</button>
           </div>
           <p class="foot"><span class="glyph" data-pad="A" data-keys="Enter"></span>Select<span class="glyph" data-pad="B" data-keys="Esc"></span>Resume</p>
@@ -88,6 +90,7 @@
             <button type="button" data-nav data-set="music"><span>Music volume</span><span class="val" id="set-music"></span></button>
             <button type="button" data-nav data-set="sfxOn"><span>Sound effects</span><span class="val" data-val="sfxOn">On</span></button>
             <button type="button" data-nav data-set="sfx"><span>Effects volume</span><span class="val" id="set-sfx"></span></button>
+            <button type="button" data-nav data-set="voice"><span>Announcer voice</span><span class="val" id="set-voice"></span></button>
             <button type="button" data-nav data-set="rumble"><span>Rumble</span><span class="val" id="set-rumble"></span></button>
             <button type="button" data-nav data-set="prompts"><span>Button prompts</span><span class="val" id="set-prompts"></span></button>
             <button type="button" data-nav data-set="bloom"><span>Glow</span><span class="val" id="set-bloom"></span></button>
@@ -96,6 +99,7 @@
             <button type="button" data-nav data-set="fs"><span>Full screen now</span><span class="val" id="set-fs"></span></button>
             <button type="button" data-nav data-set="offline" id="set-offline-row" hidden><span>Save offline copy</span><span class="val">One file with the music inside</span></button>
             <button type="button" data-nav data-set="install" id="set-install-row" hidden><span>Install as an app</span><span class="val">Launches full screen, plays offline</span></button>
+            <button type="button" data-nav data-set="reload" id="set-reload-row" hidden><span>Reload arcade</span><span class="val">Gets new games, keeps full screen</span></button>
             <button type="button" data-nav data-set="reset"><span>Clear best scores</span><span class="val" id="set-reset"></span></button>
             <button type="button" data-nav data-act="close">Done</button>
           </div>
