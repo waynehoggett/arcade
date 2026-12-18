@@ -18,7 +18,7 @@ and an offline copy. Keyboard works too.
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
 | 12 | **Halcyon Rift** | 3 | Anti-gravity circuit racer: eight circuits over four venues, three speed classes, four craft, seven pick-ups, championships and a time trial with ghost |
-| 13 | **Quokka Trail** | 3 | 3D platform adventure starring Pocket the quokka: 16 trails over three worlds with chases and guardians, opals and pods to find, three leaves a trail, moves learned along the way, narrated |
+| 13 | **Aussie Trail** | 3 | 3D platform adventure with seven Australian animals to choose from (quokka, wombat, echidna, platypus, emu, kangaroo, sugar glider), each with its own perk and unlocked along the way: 16 trails over three worlds with chases and guardians, opals and pods to find, three leaves a trail, narrated |
 | 14 | **Farstar** | 3 | Space combat campaign: 18 missions over three acts on a branching road with four endings, capital ships taken apart piece by piece, wingmen, five craft, plus an endless arena. Story on the radio (subtitled) |
 | 15 | **Vesper Patrol** | 3 | 3D patrol gunship over a night city: a twelve-mission, three-act story with scans, escorts, tails, defences and three boss craft; four weapons, a scanner and flares, upgrades, three difficulties. Briefings and radio are subtitled |
 | 16 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
