@@ -10,7 +10,7 @@ and an offline copy. Keyboard works too.
 | 02 | **Deepwatch** | 1 | Submarine rescue: pick up crew, manage oxygen, surface to deliver; six power-ups from supply bubbles |
 | 03 | **Torrent Run** | 1 | River-run shooter: fuel pontoons, floodgates, throttle for double score; six power-ups from supply skiffs |
 | 04 | **Sparkrunner** | 2 · 16-bit era | Side-scrolling platformer: double jump, dash, stomp chains, a beacon at the end of each stage |
-| 05 | **Redline Dusk** | 2 | Checkpoint road racer: hills, traffic, close-pass bonuses, a clock to beat |
+| 05 | **Redline Dusk** | 2 | Road-trip racer: 14 stages across five regions (coast, pines, rainy city, desert, mountain pass) with checkpoint sprints and pack races, slipstream and boost, stars, four cars, time attack and an endless open road |
 | 06 | **Emberkeep** | 2 | Dungeon action: sword combo, dash, bolt and nova through four themed depths (crypt, cistern, frost vault, forge), twelve foes, four three-phase keepers, boons to choose and power-ups to grab |
 | 07 | **Comet Lancer** | 2 | Side-scrolling shooter campaign: eight sectors each with its own scenery, hazards, set piece and multi-phase warden; an armoury of five gun lines and six systems, four ships, three difficulties. Story on the radio (subtitled) |
 | 08 | **Prism Drop** | 2 | Falling-gem puzzler: match four of a colour, build chains, hold back the rising slag |

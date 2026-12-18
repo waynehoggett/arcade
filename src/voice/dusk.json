@@ -1,0 +1,82 @@
+[
+  {
+    "id": "dusk",
+    "who": "announcer",
+    "text": "Redline Dusk. Chase the last light across five horizons."
+  },
+  {
+    "id": "dusk-start",
+    "who": "radio host",
+    "text": "Engines warm, road’s clear. Off you go."
+  },
+  {
+    "id": "dusk-check",
+    "who": "radio host",
+    "text": "Checkpoint. Time on the clock."
+  },
+  {
+    "id": "dusk-final",
+    "who": "radio host",
+    "text": "Final stretch. Bring it home."
+  },
+  {
+    "id": "dusk-low",
+    "who": "radio host",
+    "text": "Clock’s running down. Push!"
+  },
+  {
+    "id": "dusk-record",
+    "who": "radio host",
+    "text": "New record. Beautiful driving."
+  },
+  {
+    "id": "dusk-three",
+    "who": "radio host",
+    "text": "Three stars. Not a wheel wrong."
+  },
+  {
+    "id": "dusk-fail",
+    "who": "radio host",
+    "text": "Out of time. Shake it off and go again."
+  },
+  {
+    "id": "dusk-pack",
+    "who": "radio host",
+    "text": "Five cars ahead. Reel them in."
+  },
+  {
+    "id": "dusk-first",
+    "who": "radio host",
+    "text": "You’re leading. Keep it tidy."
+  },
+  {
+    "id": "dusk-pines",
+    "who": "radio host",
+    "text": "Hollow Pines. Mind the mist in the dips."
+  },
+  {
+    "id": "dusk-city",
+    "who": "radio host",
+    "text": "Lanternside. Wet roads, so easy on the brakes."
+  },
+  {
+    "id": "dusk-desert",
+    "who": "radio host",
+    "text": "Cinder Flats. Nothing out here but you and the moon."
+  },
+  {
+    "id": "dusk-peak",
+    "who": "radio host",
+    "text": "Skybreak Pass. Last climb before the sun."
+  },
+  {
+    "id": "dusk-unlock",
+    "who": "radio host",
+    "text": "There’s a new car waiting in the garage."
+  },
+  {
+    "id": "dusk-end",
+    "who": "radio host",
+    "text": "That’s the whole road, driver. Enjoy the sunrise."
+  }
+]
