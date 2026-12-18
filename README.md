@@ -6,7 +6,7 @@ and an offline copy. Keyboard works too.
 
 | # | Game | Volume | Style of play |
 |---|------|--------|---------------|
-| 01 | **Lumen Siege** | 1 · early console era | Formation shooter: marching swarms, eroding barriers, power capsules |
+| 01 | **Lumen Siege** | 1 · early console era | Formation shooter: five sectors of five waves over a city whose lights you are keeping on, sixteen invader kinds in marching, wheeling and morphing formations, plated bulwarks, gun lines, a lance and flares, power capsules |
 | 02 | **Deepwatch** | 1 | Submarine rescue: pick up crew, manage oxygen, surface to deliver; six power-ups from supply bubbles |
 | 03 | **Torrent Run** | 1 | River-run shooter: fuel pontoons, floodgates, throttle for double score; six power-ups from supply skiffs |
 | 04 | **Sparkrunner** | 2 · 16-bit era | Side-scrolling platformer: double jump, dash, stomp chains, a beacon at the end of each stage |
