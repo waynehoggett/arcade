@@ -6,7 +6,7 @@
 <meta name="description" content="Afterglow Arcade: a full-screen arcade of original games grouped by era, built for a controller, with recorded music, voice and offline play.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#05030f">
-<meta name="ag-build" content="314534f90ea1">
+<meta name="ag-build" content="1ebad2b0d6e7">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <style data-app>
@@ -2356,7 +2356,8 @@ button.hint:hover { color: var(--text); }
 /* js/games/deepwatch.js */
 'use strict';
 /* Deepwatch: a submarine rescue shooter. Pick up stranded crew, fight off what lives down there,
-   and surface before the oxygen runs out. A full hold of four delivered at once is a clean sweep. */
+   and surface before the oxygen runs out. A full hold of four delivered at once is a clean sweep.
+   Supply bubbles sink from the surface now and then, and a hunter sometimes leaves one behind. */
 (function () {
   const { clamp, rand, randi, pick, chance, TAU, damp, lerp } = AG.u;
   const W = AG.W, H = AG.H, gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx;
@@ -2368,7 +2369,48 @@ button.hint:hover { color: var(--text); }
   const SURF = 178, FLOOR = 1012, HOLD = 4;
   const LANES = [330, 470, 610, 750, 890];
 
-  let seabed = null;
+  /* supply bubbles. Three run on a timer (both tubes, the long lance, the swift screw); three are held:
+     the air tank is a reserve that drains before the main tank, the hull plate takes one hit,
+     and sonar bursts are spent with the secondary button. */
+  const POWERS = {
+    cross: { name: 'CROSSFIRE', sub: 'Tubes fire fore and aft', color: '#ff7ad9', time: 14 },
+    lance: { name: 'LONG LANCE', sub: 'Faster, and runs straight through', color: '#b48cff', time: 12 },
+    screw: { name: 'SWIFT SCREW', sub: 'Half as fast again', color: '#ffe45c', time: 12 },
+    air: { name: 'AIR TANK', sub: 'Full tank and a reserve', color: '#7df0ff', time: 0 },
+    plate: { name: 'HULL PLATE', sub: 'Takes one hit for you', color: '#6fa8ff', time: 0 },
+    sonar: { name: 'SONAR BURST', sub: 'Stuns everything it sweeps', color: '#b6ff5c', time: 0 }
+  };
+  const TYPES = ['air', 'screw', 'cross', 'lance', 'plate', 'sonar'];
+  const WEIGHT = [0, 0, 0, 0, 0, 0];
+  const MAX_SONAR = 2, RESERVE = 0.5, STUN = 3.6;
+  const PLATE_DASH = [34, 9], NODASH = [];
+
+  /* a bubble's glyph, drawn in a 32 pixel box around the origin */
+  function icon(c, type, col) {
+    c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 4; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath();
+    if (type === 'cross') {
+      c.moveTo(-14, 0); c.lineTo(14, 0); c.moveTo(-7, -7); c.lineTo(-14, 0); c.lineTo(-7, 7); c.moveTo(7, -7); c.lineTo(14, 0); c.lineTo(7, 7); c.stroke();
+    } else if (type === 'lance') {
+      c.moveTo(-15, 0); c.lineTo(15, 0); c.moveTo(8, -7); c.lineTo(15, 0); c.lineTo(8, 7);
+      c.moveTo(-5, -13); c.lineTo(-5, -6); c.moveTo(-5, 6); c.lineTo(-5, 13); c.stroke();
+    } else if (type === 'screw') {
+      for (let i = 0; i < 3; i++) { const a = i / 3 * TAU - 0.5; c.moveTo(Math.cos(a) * 16, Math.sin(a) * 16); c.ellipse(Math.cos(a) * 8, Math.sin(a) * 8, 8, 4, a, 0, TAU); }
+      c.lineWidth = 3; c.stroke(); c.beginPath(); c.arc(0, 0, 3.5, 0, TAU); c.fill();
+    } else if (type === 'air') {
+      c.lineWidth = 3.5; c.arc(-4, 4, 8, 0, TAU); c.moveTo(13, -7); c.arc(8, -7, 5, 0, TAU); c.stroke();
+      c.beginPath(); c.arc(9, 9, 2.5, 0, TAU); c.fill();
+    } else if (type === 'plate') {
+      c.roundRect(-13, -11, 26, 22, 5); c.stroke();
+      c.beginPath(); c.arc(-7, -5, 2, 0, TAU); c.arc(7, -5, 2, 0, TAU); c.arc(-7, 5, 2, 0, TAU); c.arc(7, 5, 2, 0, TAU); c.fill();
+    } else {
+      c.arc(-10, 9, 3.5, 0, TAU); c.fill();
+      c.lineWidth = 3.5;
+      for (let r = 10; r <= 24; r += 7) { c.beginPath(); c.arc(-10, 9, r, -1.4, -0.17); c.stroke(); }
+    }
+  }
+
+  let seabed = null, spires = null, shore = null;
   function backdrops() {
     if (seabed) return;
     seabed = gfx.layer(W, 190, (c, w, h) => {
@@ -2379,7 +2421,9 @@ button.hint:hover { color: var(--text); }
         let y = h - 60 - layer * -20;
         for (let x = 0; x <= w; x += 40) { y = clamp(y + (r() - 0.5) * 46, h - 150 + layer * 50, h - 34); c.lineTo(x, y); }
         c.lineTo(w, h); c.closePath();
-        c.fillStyle = layer ? '#030a18' : '#06162b'; c.fill();
+        const rock = c.createLinearGradient(0, h - 150, 0, h);
+        rock.addColorStop(0, layer ? '#06142a' : '#0a2444'); rock.addColorStop(1, layer ? '#01040c' : '#040e1e');
+        c.fillStyle = rock; c.fill();
         c.strokeStyle = layer ? 'rgba(57,215,255,0.5)' : 'rgba(57,215,255,0.22)'; c.lineWidth = 3; c.stroke();
       }
       // glowing coral
@@ -2388,6 +2432,34 @@ button.hint:hover { color: var(--text); }
         c.fillStyle = pick(['rgba(255,95,162,0.8)', 'rgba(138,255,193,0.8)', 'rgba(255,194,71,0.8)']);
         c.beginPath(); c.arc(x, y, 2 + r() * 4, 0, TAU); c.fill();
       }
+    });
+    // far rock spires, hazy with distance: they give the water somewhere to go
+    spires = gfx.layer(W, 520, (c, w, h) => {
+      const r = AG.u.rng(77);
+      for (let layer = 0; layer < 2; layer++) {
+        c.fillStyle = layer ? 'rgba(4,22,48,0.6)' : 'rgba(6,34,66,0.42)';
+        c.beginPath(); c.moveTo(0, h);
+        let x = 0;
+        while (x < w) {
+          const bw = 70 + r() * 170, bh = (layer ? 90 : 170) + r() * (layer ? 190 : 300), lean = (r() - 0.5) * 40;
+          c.lineTo(x, h - bh * 0.25); c.lineTo(x + bw * 0.3 + lean, h - bh); c.lineTo(x + bw * 0.52 + lean, h - bh * 0.92); c.lineTo(x + bw * 0.8, h - bh * 0.3);
+          x += bw + r() * 60;
+        }
+        c.lineTo(w, h); c.closePath(); c.fill();
+      }
+      const haze = c.createLinearGradient(0, 0, 0, h);
+      haze.addColorStop(0, 'rgba(0,0,0,1)'); haze.addColorStop(0.5, 'rgba(0,0,0,0.5)'); haze.addColorStop(1, 'rgba(0,0,0,0)');
+      c.globalCompositeOperation = 'destination-out'; c.fillStyle = haze; c.fillRect(0, 0, w, h * 0.55);
+    });
+    // the far shore under the night sky
+    shore = gfx.layer(W, 80, (c, w, h) => {
+      const r = AG.u.rng(5);
+      c.fillStyle = '#120a2c';
+      c.beginPath(); c.moveTo(0, h);
+      let y = h - 16;
+      for (let x = 0; x <= w; x += 30) { y = clamp(y + (r() - 0.5) * 16, h - 54, h - 6); c.lineTo(x, y); }
+      c.lineTo(w, h); c.closePath(); c.fill();
+      for (let i = 0; i < 26; i++) { c.fillStyle = r() < 0.5 ? 'rgba(255,214,150,0.7)' : 'rgba(255,122,217,0.6)'; c.fillRect(r() * w, h - 5 - r() * 10, 3, 3); }
     });
   }
 
@@ -2398,13 +2470,19 @@ button.hint:hover { color: var(--text); }
     for (let i = 0; i < 90; i++) plankton.push({ x: rand(W), y: rand(SURF, FLOOR), z: rand(0.3, 1), ph: rand(TAU) });
     const kelp = [];
     for (let i = 0; i < 16; i++) kelp.push({ x: rand(40, W - 40), h: rand(70, 190), ph: rand(TAU) });
+    const stars = [];
+    for (let i = 0; i < 46; i++) stars.push({ x: rand(W), y: rand(8, SURF - 40), z: rand(0.3, 1), ph: rand(TAU) });
 
     const g = {
       score: 0, over: false, lives: 3, round: 1, time: 0, phase: 'play', phaseT: 0,
-      enemies: [], incoming: [], torps: [], shots: [], crew: [], mines: [], skimmer: null, skimWarn: 0, skimDir: 1,
+      enemies: [], incoming: [], torps: [], shots: [], crew: [], mines: [], caps: [], skimmer: null, skimWarn: 0, skimDir: 1,
       laneT: LANES.map((_, i) => 1 + i * 0.7), crewT: 1, mineT: 9, surfT: 0, deliverT: 0, fullLoad: false, delivered: 0,
+      capT: rand(10, 14), lastCap: '', dropCool: 0, sonarCool: 0, pickFx: 0, pickCol: '#fff', stats: {},
+      ping: { on: false, x: 0, y: 0, r: 0, id: 0 },
+      call: { t: 9, name: '', sub: '', color: '#fff' },
       alarmT: 0, nextLife: 5000,
-      p: { x: W / 2, y: SURF + 10, vx: 0, vy: 0, face: 1, alive: true, respawn: 0, inv: 2, cool: 0, o2: 1, crew: 0, prop: 0 }
+      p: { x: W / 2, y: SURF + 10, vx: 0, vy: 0, face: 1, alive: true, respawn: 0, inv: 2, cool: 0, o2: 1, crew: 0, prop: 0,
+        cross: 0, lance: 0, screw: 0, reserve: 0, plate: false, plateFx: 0, sonar: 0 }
     };
     const p = g.p;
     banner.show('DEEPWATCH', 'Bring the crew home', C.sub, 2);
@@ -2415,9 +2493,11 @@ button.hint:hover { color: var(--text); }
       if (x !== undefined) pops.add(x, y, v, color || '#fff');
       if (g.score >= g.nextLife) { g.nextLife += 10000; g.lives++; sfx.extra(); banner.show('EXTRA SUB', '', C.sub, 1.2); }
     }
-    function bubbles(x, y, n, spread) {
-      for (let i = 0; i < n; i++) parts.add({ x: x + rand(-spread, spread), y: y + rand(-spread, spread), vx: rand(-30, 30), vy: rand(-60, -160), g: -120, drag: 1, color: C.light, life: rand(0.6, 1.4), size: rand(3, 8), kind: 'bubble', minY: SURF + 6 });
+    function bubbles(x, y, n, spread, color) {
+      for (let i = 0; i < n; i++) parts.add({ x: x + rand(-spread, spread), y: y + rand(-spread, spread), vx: rand(-30, 30), vy: rand(-60, -160), g: -120, drag: 1, color: color || C.light, life: rand(0.6, 1.4), size: rand(3, 8), kind: 'bubble', minY: SURF + 6 });
     }
+    /* drop the dead from a list without making a new one */
+    function sweep(a) { let n = 0; for (let i = 0; i < a.length; i++) if (!a[i].dead && !a[i].gone) a[n++] = a[i]; a.length = n; }
 
     /* every arrival is announced at the edge of its lane a moment before it swims in */
     function spawnLane(i) { g.incoming.push({ lane: i, dir: chance(0.5) ? 1 : -1, t: 0.9 }); }
@@ -2425,16 +2505,77 @@ button.hint:hover { color: var(--text); }
       const y = LANES[i];
       const hunterOdds = clamp(0.12 + g.round * 0.07, 0, 0.5);
       if (chance(hunterOdds)) {
-        g.enemies.push({ kind: 'hunter', x: dir > 0 ? -110 : W + 110, y, dir, speed: 160 + Math.min(g.round, 9) * 11, hw: 58, hh: 22, pts: 50, cool: rand(0.6, 1.6), ph: rand(TAU) });
+        g.enemies.push({ kind: 'hunter', x: dir > 0 ? -110 : W + 110, y, dir, speed: 160 + Math.min(g.round, 9) * 11, hw: 58, hh: 22, pts: 50, cool: rand(0.6, 1.6), ph: rand(TAU), stun: 0, ping: 0 });
       } else {
         const n = randi(1, Math.min(3, 1 + Math.floor(g.round / 2)));
         const speed = Math.min(440, 220 + g.round * 15 + rand(40));
-        for (let k = 0; k < n; k++) g.enemies.push({ kind: 'ray', x: (dir > 0 ? -90 : W + 90) - dir * k * 140, y, y0: y, dir, speed, hw: 40, hh: 20, pts: 20, ph: rand(TAU) + k });
+        for (let k = 0; k < n; k++) g.enemies.push({ kind: 'ray', x: (dir > 0 ? -90 : W + 90) - dir * k * 140, y, y0: y, dir, speed, hw: 40, hh: 20, pts: 20, ph: rand(TAU) + k, stun: 0, ping: 0 });
       }
     }
     function spawnCrew() {
       const dir = chance(0.5) ? 1 : -1;
       g.crew.push({ x: dir > 0 ? -40 : W + 40, y: pick(LANES) + pick([-70, 70]) * (chance(0.5) ? 1 : 0), dir, t: rand(9), turn: 0 });
+    }
+
+    /* ---- supply bubbles ---- */
+    function tally(k) { g.stats[k] = (g.stats[k] || 0) + 1; }      // what was picked up and used, for testing
+    function rollPower() {
+      // air, speed and the second tube from the start; the lance, the plate and the sonar are rarer until the later rounds
+      const r = g.round;
+      WEIGHT[0] = 3; WEIGHT[1] = 2.4; WEIGHT[2] = 2.4; WEIGHT[3] = r >= 2 ? 2.2 : 0.5; WEIGHT[4] = r >= 2 ? 1.2 + Math.min(r, 5) * 0.2 : 0.4; WEIGHT[5] = r >= 3 ? 1.6 : r === 2 ? 0.8 : 0.25;
+      let sum = 0;
+      for (let i = 0; i < TYPES.length; i++) { if (TYPES[i] === g.lastCap) WEIGHT[i] = 0; sum += WEIGHT[i]; }
+      let roll = Math.random() * sum;
+      for (let i = 0; i < TYPES.length; i++) { roll -= WEIGHT[i]; if (roll <= 0) return TYPES[i]; }
+      return TYPES[0];
+    }
+    /* vy > 0 sinks from the surface to the sea bed, vy < 0 rises from a wreck and hangs under the surface */
+    function dropCapsule(x, y, vy, type) {
+      if (g.caps.length >= 3) return;
+      type = POWERS[type] ? type : rollPower();
+      g.lastCap = type; g.dropCool = 9;
+      x = clamp(x, 140, W - 140);
+      g.caps.push({ type, x, x0: x, y: clamp(y, SURF + 40, FLOOR - 70), vy, drift: (chance(0.5) ? 1 : -1) * rand(10, 22), t: 0, ph: rand(TAU), life: 17, dead: false });
+    }
+    function grant(type) {
+      const pw = POWERS[type];
+      if (!pw) return;
+      let spare = false;
+      if (type === 'cross' || type === 'lance' || type === 'screw') p[type] = pw.time;      // the same bubble again tops its timer back up
+      else if (type === 'air') { p.o2 = 1; p.reserve = RESERVE; }
+      else if (type === 'plate') { spare = p.plate; p.plate = true; p.plateFx = 1; }
+      else if (type === 'sonar') { spare = p.sonar >= MAX_SONAR; p.sonar = Math.min(MAX_SONAR, p.sonar + 1); }
+      tally(type);
+      g.call.name = pw.name; g.call.sub = spare ? 'Already carried: bonus points' : pw.sub; g.call.color = pw.color; g.call.t = 0;
+      g.pickFx = 1; g.pickCol = pw.color;
+      pops.add(p.x, p.y - 84, pw.name, pw.color, 36);
+      parts.ring(p.x, p.y, pw.color, 170, 0.5, 9); parts.ring(p.x, p.y, '#ffffff', 90, 0.3, 5);
+      parts.burst(p.x, p.y, pw.color, 16, 420, { life: 0.5, size: 4, drag: 3 });
+      bubbles(p.x, p.y, 10, 40, pw.color);
+      sfx.power(); fx.flash(pw.color, 0.14); AG.input.rumble(0.3, 0.7, 180);
+      addScore(spare ? 150 : 25);
+    }
+    function expire(type) {
+      const pw = POWERS[type];
+      pops.add(p.x, p.y - 80, pw.name + ' SPENT', '#d8e6f0', 26);
+      parts.ring(p.x, p.y, pw.color, 90, 0.35, 4);
+      if (!AG.demo) sfx.back();
+    }
+    /* count a timer down, ticking through its last three seconds */
+    function runDown(v, dt) {
+      const n = v - dt;
+      if (n > 0 && n < 3 && Math.ceil(n) !== Math.ceil(v)) sfx.tick(980);
+      return n;
+    }
+    /* the sonar burst: a ring that sweeps out from the sub, stuns what it passes, bursts torpedoes and turns the crew toward home */
+    function sonar() {
+      const col = POWERS.sonar.color, q = g.ping;
+      p.sonar--; g.sonarCool = 0.8; tally('pinged');
+      q.on = true; q.x = p.x; q.y = p.y; q.r = 40; q.id++;
+      parts.ring(p.x, p.y, '#ffffff', 220, 0.4, 6);
+      bubbles(p.x, p.y, 16, 50, col);
+      AG.audio.tone({ type: 'sine', f: 1500, f2: 620, dur: 0.7, vol: 0.2 }); sfx.dash();
+      fx.flash(col, 0.16); fx.shake(0.2); AG.input.rumble(0.6, 0.9, 320);
     }
 
     function killEnemy(e, silent) {
@@ -2443,7 +2584,12 @@ button.hint:hover { color: var(--text); }
       parts.burst(e.x, e.y, col, 20, 480, { life: 0.6, size: 5, drag: 3 });
       parts.ring(e.x, e.y, col, 80, 0.4, 5);
       bubbles(e.x, e.y, 10, 30);
-      if (!silent) { addScore(e.pts, e.x, e.y - 34, col); sfx.boom((e.x / W) * 1.4 - 0.7); fx.shake(0.1); AG.input.rumble(0.15, 0.4, 60); }
+      if (!silent) {
+        addScore(e.pts, e.x, e.y - 34, col); sfx.boom((e.x / W) * 1.4 - 0.7); fx.shake(0.1); AG.input.rumble(0.15, 0.4, 60);
+        // a skimmer always leaves its stores behind; a torpedoed hunter sometimes does, but never straight after another bubble
+        if (e.kind === 'skimmer') dropCapsule(e.x, SURF + 60, 58);
+        else if (e.kind === 'hunter' && g.dropCool <= 0 && chance(0.3)) dropCapsule(e.x, e.y, -42);
+      }
     }
     function explodeMine(m, byPlayer) {
       m.dead = true;
@@ -2460,9 +2606,21 @@ button.hint:hover { color: var(--text); }
       if (p.alive && Math.hypot(p.x - m.x, p.y - m.y) < 120) killPlayer('Caught in the blast');
     }
 
-    function killPlayer(why) {
+    /* hard: nothing can absorb it (an empty air tank) */
+    function killPlayer(why, hard) {
       if (!p.alive || p.inv > 0) return;
+      if (p.plate && !hard) {            // the hull plate takes it and is torn away
+        const col = POWERS.plate.color;
+        p.plate = false; p.inv = 1.5; tally('plated');
+        parts.ring(p.x, p.y, col, 200, 0.5, 10); parts.ring(p.x, p.y, '#ffffff', 110, 0.3, 5);
+        parts.burst(p.x, p.y, col, 30, 560, { life: 0.7, size: 5, drag: 3 });
+        bubbles(p.x, p.y, 14, 44);
+        pops.add(p.x, p.y - 80, 'HULL PLATE SPENT', col, 30);
+        sfx.hit(0); sfx.bump(); fx.shake(0.35); fx.flash(col, 0.14); AG.input.rumble(0.7, 0.6, 220);
+        return;
+      }
       p.alive = false; p.respawn = 1.9; g.lives--;
+      p.cross = p.lance = p.screw = 0; p.reserve = 0; p.plate = false;      // a lost sub takes its timed gear with it
       // anyone aboard swims free again
       for (let i = 0; i < p.crew; i++) g.crew.push({ x: p.x + rand(-40, 40), y: p.y + rand(-30, 30), dir: chance(0.5) ? 1 : -1, t: rand(9), turn: 0 });
       p.crew = 0; g.fullLoad = false;
@@ -2476,25 +2634,40 @@ button.hint:hover { color: var(--text); }
       if (g.lives <= 0) { g.phase = 'gameover'; g.phaseT = 0; banner.show('SUB LOST', 'Depth round ' + g.round, C.hunter, 2.4); }
     }
 
+    function fireShot(dir) {
+      const lance = p.lance > 0;
+      g.shots.push({ x: p.x + dir * 60, y: p.y + 6, dir, t: 0, lance, speed: lance ? 2400 : 1500, cross: p.cross > 0, dead: false });
+    }
+
     function update(dt, ctl) {
       g.time += dt; g.phaseT += dt;
       parts.update(dt); pops.update(dt); banner.update(dt);
+      g.call.t += dt; g.pickFx = Math.max(0, g.pickFx - dt * 2.2); g.sonarCool -= dt; g.dropCool -= dt;
+      p.plateFx = Math.max(0, p.plateFx - dt * 2.5);
       const surfaced = p.alive && p.y < SURF + 34;
 
       /* ---- player ---- */
       if (p.alive) {
-        p.vx = damp(p.vx, ctl.mx * 650, 7, dt); p.vy = damp(p.vy, ctl.my * 480, 7, dt);
+        const fast = p.screw > 0 ? 1.5 : 1;
+        p.vx = damp(p.vx, ctl.mx * 650 * fast, fast > 1 ? 9 : 7, dt); p.vy = damp(p.vy, ctl.my * 480 * fast, fast > 1 ? 9 : 7, dt);
         p.x = clamp(p.x + p.vx * dt, 72, W - 72);
         p.y = clamp(p.y + p.vy * dt, SURF + 8, FLOOR - 62);
         if (Math.abs(ctl.mx) > 0.25) p.face = ctl.mx > 0 ? 1 : -1;
-        p.cool -= dt; p.inv -= dt; p.prop += dt * (8 + Math.abs(p.vx) * 0.04);
-        if (chance(dt * (4 + Math.abs(p.vx) * 0.02))) bubbles(p.x - p.face * 62, p.y, 1, 6);
+        p.cool -= dt; p.inv -= dt; p.prop += dt * (8 + Math.abs(p.vx) * 0.04) * fast;
+        if (chance(dt * (4 + Math.abs(p.vx) * 0.02) * (fast > 1 ? 3 : 1))) bubbles(p.x - p.face * 62, p.y, 1, 6, fast > 1 ? POWERS.screw.color : undefined);
 
-        if (ctl.fire && p.cool <= 0 && g.shots.length < 2 && g.phase !== 'gameover') {
+        // timed bubbles run down
+        if (p.cross > 0) { p.cross = runDown(p.cross, dt); if (p.cross <= 0) { p.cross = 0; expire('cross'); } }
+        if (p.lance > 0) { p.lance = runDown(p.lance, dt); if (p.lance <= 0) { p.lance = 0; expire('lance'); } }
+        if (p.screw > 0) { p.screw = runDown(p.screw, dt); if (p.screw <= 0) { p.screw = 0; expire('screw'); } }
+
+        if (ctl.fire && p.cool <= 0 && g.shots.length < (p.cross > 0 ? 4 : 2) && g.phase !== 'gameover') {
           p.cool = 0.3;
-          g.shots.push({ x: p.x + p.face * 60, y: p.y + 6, dir: p.face, t: 0 });
+          fireShot(p.face);
+          if (p.cross > 0) fireShot(-p.face);
           sfx.shootSoft((p.x / W) * 1.2 - 0.6); AG.input.rumble(0, 0.25, 40);
         }
+        if (ctl.altHit && p.sonar > 0 && g.sonarCool <= 0 && g.phase !== 'gameover') sonar();
 
         // oxygen
         if (surfaced) {
@@ -2518,12 +2691,14 @@ button.hint:hover { color: var(--text); }
           }
         } else {
           g.surfT = Math.max(0, g.surfT - dt * 0.5);
-          p.o2 -= dt / (34 - Math.min(g.round, 8) * 1.6);
+          const use = dt / (34 - Math.min(g.round, 8) * 1.6);
+          if (p.reserve > 0) { p.reserve -= use; if (p.reserve <= 0) { p.reserve = 0; expire('air'); } }      // the reserve drains before the main tank
+          else p.o2 -= use;
           if (p.o2 < 0.25) {
             g.alarmT -= dt;
             if (g.alarmT <= 0) { g.alarmT = 0.35 + p.o2 * 2; sfx.alarm(); AG.input.rumble(0.5, 0.2, 110); }
           }
-          if (p.o2 <= 0) { p.o2 = 0; p.inv = 0; killPlayer('Out of oxygen'); }
+          if (p.o2 <= 0) { p.o2 = 0; p.inv = 0; killPlayer('Out of oxygen', true); }
         }
       } else if (g.phase !== 'gameover') {
         p.respawn -= dt;
@@ -2540,8 +2715,8 @@ button.hint:hover { color: var(--text); }
           g.laneT[i] -= dt;
           if (g.laneT[i] <= 0) { spawnLane(i); g.laneT[i] = gap * rand(0.7, 1.4); }
         }
-        for (const w of g.incoming) { w.t -= dt; if (w.t <= 0) arrive(w.lane, w.dir); }
-        g.incoming = g.incoming.filter(w => w.t > 0);
+        for (const w of g.incoming) { w.t -= dt; if (w.t <= 0) { arrive(w.lane, w.dir); w.dead = true; } }
+        sweep(g.incoming);
         g.crewT -= dt;
         if (g.crewT <= 0) { if (g.crew.length < 3) spawnCrew(); g.crewT = rand(2.8, 5); }
         if (g.round >= 2) {
@@ -2549,6 +2724,18 @@ button.hint:hover { color: var(--text); }
           if (g.mineT <= 0) {
             if (g.mines.length < 3) g.mines.push({ x: rand(160, W - 160), y: FLOOR + 30, hover: rand(360, 860), t: 0, ph: rand(TAU) });
             g.mineT = rand(7, 12) * Math.max(0.5, 1 - g.round * 0.05);
+          }
+        }
+        // a supply bubble is dropped through the surface every so often and sinks slowly across the lanes
+        g.capT -= dt;
+        if (g.capT <= 0) {
+          g.capT = rand(21, 29);
+          if (g.caps.length < 2) {
+            const x = rand(240, W - 240);
+            dropCapsule(x, SURF + 40, 58);
+            parts.burst(x, SURF, '#ffffff', 14, 300, { life: 0.5, size: 4, vy: -160, g: 500 });
+            bubbles(x, SURF + 50, 10, 24);
+            sfx.splash();
           }
         }
         // loitering at the surface draws a skimmer
@@ -2559,19 +2746,35 @@ button.hint:hover { color: var(--text); }
         }
       }
 
+      /* ---- the sonar ring ---- */
+      const q = g.ping;
+      if (q.on) {
+        q.r += 1700 * dt;
+        for (const e of g.enemies) if (!e.dead && e.ping !== q.id && Math.hypot(e.x - q.x, e.y - q.y) < q.r) {
+          e.ping = q.id; e.stun = STUN;
+          parts.ring(e.x, e.y, POWERS.sonar.color, 70, 0.4, 5);
+        }
+        for (const t of g.torps) if (!t.dead && Math.hypot(t.x - q.x, t.y - q.y) < q.r) { t.dead = true; parts.burst(t.x, t.y, C.hunter, 12, 320, { life: 0.4, size: 4 }); }
+        for (const d of g.crew) if (d.ping !== q.id && Math.hypot(d.x - q.x, d.y - q.y) < q.r) { d.ping = q.id; d.dir = p.x >= d.x ? 1 : -1; d.turn = 2.6; d.called = 2.6; }
+        if (q.r > 2300) q.on = false;
+      }
+
       /* ---- enemies ---- */
       for (const e of g.enemies) {
-        e.x += e.dir * e.speed * dt;
-        if (e.kind === 'ray') e.y = e.y0 + Math.sin(g.time * 3 + e.ph) * 14;
+        if (e.stun > 0) e.stun -= dt;          // stunned: it hangs where it is, and a hunter cannot fire
         else {
-          e.cool -= dt;
-          const ahead = (p.x - e.x) * e.dir;
-          if (p.alive && e.cool <= 0 && Math.abs(p.y - e.y) < 56 && ahead > 80 && ahead < 1100 && e.x > 0 && e.x < W) {
-            e.cool = Math.max(1.3, 2.6 - g.round * 0.12);
-            g.torps.push({ x: e.x + e.dir * 60, y: e.y, dir: e.dir, speed: Math.min(820, 500 + g.round * 24) });
-            AG.audio.tone({ type: 'sawtooth', f: 240, f2: 110, dur: 0.22, vol: 0.12, pan: (e.x / W) * 1.6 - 0.8 });
+          e.x += e.dir * e.speed * dt;
+          if (e.kind === 'ray') e.y = e.y0 + Math.sin(g.time * 3 + e.ph) * 14;
+          else {
+            e.cool -= dt;
+            const ahead = (p.x - e.x) * e.dir;
+            if (p.alive && e.cool <= 0 && Math.abs(p.y - e.y) < 56 && ahead > 80 && ahead < 1100 && e.x > 0 && e.x < W) {
+              e.cool = Math.max(1.3, 2.6 - g.round * 0.12);
+              g.torps.push({ x: e.x + e.dir * 60, y: e.y, dir: e.dir, speed: Math.min(820, 500 + g.round * 24), dead: false });
+              AG.audio.tone({ type: 'sawtooth', f: 240, f2: 110, dur: 0.22, vol: 0.12, pan: (e.x / W) * 1.6 - 0.8 });
+            }
+            if (chance(dt * 6)) bubbles(e.x - e.dir * 60, e.y, 1, 5);
           }
-          if (chance(dt * 6)) bubbles(e.x - e.dir * 60, e.y, 1, 5);
         }
         if (e.x < -260 || e.x > W + 260) e.gone = true;
         if (p.alive && Math.abs(e.x - p.x) < e.hw + 46 && Math.abs(e.y - p.y) < e.hh + 18) { if (p.inv <= 0) { killEnemy(e, true); killPlayer(e.kind === 'ray' ? 'Rammed' : 'Collision'); } }
@@ -2593,13 +2796,14 @@ button.hint:hover { color: var(--text); }
 
       /* ---- player torpedoes ---- */
       for (const s of g.shots) {
-        s.x += s.dir * 1500 * dt; s.t += dt;
-        if (chance(dt * 50)) parts.add({ x: s.x - s.dir * 20, y: s.y + rand(-3, 3), vx: -s.dir * 60, vy: -30, color: C.light, life: 0.4, size: 3, kind: 'bubble' });
+        s.x += s.dir * s.speed * dt; s.t += dt;
+        if (chance(dt * 50)) parts.add({ x: s.x - s.dir * 20, y: s.y + rand(-3, 3), vx: -s.dir * 60, vy: -30, color: s.lance ? POWERS.lance.color : C.light, life: 0.4, size: 3, kind: 'bubble' });
         if (s.x < -60 || s.x > W + 60) s.dead = true;
-        for (const e of g.enemies) if (!e.dead && !s.dead && Math.abs(e.x - s.x) < e.hw + 20 && Math.abs(e.y - s.y) < e.hh + 12) { killEnemy(e); s.dead = true; }
+        // a lance carries on through whatever it hits; only a mine stops it
+        for (const e of g.enemies) if (!e.dead && !s.dead && Math.abs(e.x - s.x) < e.hw + (s.lance ? 34 : 20) && Math.abs(e.y - s.y) < e.hh + 12) { killEnemy(e); if (!s.lance) s.dead = true; }
         for (const m of g.mines) if (!m.dead && !s.dead && Math.hypot(m.x - s.x, m.y - s.y) < 44) { s.dead = true; explodeMine(m, true); }
-        if (k && !s.dead && g.skimmer && s.y < SURF + 44 && Math.abs(k.x - s.x) < 84) { s.dead = true; killEnemy(k); g.skimmer = null; }
-        for (const t of g.torps) if (!t.dead && !s.dead && Math.abs(t.x - s.x) < 40 && Math.abs(t.y - s.y) < 18) { t.dead = s.dead = true; parts.burst(t.x, t.y, C.hunter, 12, 320, { life: 0.4, size: 4 }); sfx.hit(0); addScore(10, t.x, t.y - 24, '#fff'); }
+        if (k && !s.dead && g.skimmer && s.y < SURF + 44 && Math.abs(k.x - s.x) < 84) { if (!s.lance) s.dead = true; killEnemy(k); g.skimmer = null; }
+        for (const t of g.torps) if (!t.dead && !s.dead && Math.abs(t.x - s.x) < 40 && Math.abs(t.y - s.y) < 18) { t.dead = true; if (!s.lance) s.dead = true; parts.burst(t.x, t.y, C.hunter, 12, 320, { life: 0.4, size: 4 }); sfx.hit(0); addScore(10, t.x, t.y - 24, '#fff'); }
       }
       /* ---- enemy torpedoes ---- */
       for (const t of g.torps) {
@@ -2612,6 +2816,7 @@ button.hint:hover { color: var(--text); }
       /* ---- crew ---- */
       for (const d of g.crew) {
         d.t += dt; d.turn -= dt;
+        if (d.called > 0) d.called -= dt;
         d.x += d.dir * 86 * dt;
         if (d.turn <= 0) for (const e of g.enemies) if (Math.abs(e.y - d.y) < 50 && Math.abs(e.x - d.x) < 110 && (e.x - d.x) * d.dir > 0) { d.dir = -d.dir; d.turn = 1.2; break; }
         if (d.x < -80 || d.x > W + 80) d.dead = true;
@@ -2624,9 +2829,20 @@ button.hint:hover { color: var(--text); }
         }
       }
 
-      g.enemies = g.enemies.filter(e => !e.dead && !e.gone);
-      g.shots = g.shots.filter(s => !s.dead); g.torps = g.torps.filter(t => !t.dead);
-      g.crew = g.crew.filter(d => !d.dead); g.mines = g.mines.filter(m => !m.dead);
+      /* ---- supply bubbles: they sink or rise, sway on the current, and burst if nobody comes ---- */
+      for (const b of g.caps) {
+        b.t += dt;
+        b.y += b.vy * dt;
+        if (b.y > FLOOR - 70) { b.y = FLOOR - 70; b.vy = 0; } else if (b.y < SURF + 70 && b.vy < 0) { b.y = SURF + 70; b.vy = 0; }
+        b.x0 += b.drift * dt;
+        if (b.x0 < 140) { b.x0 = 140; b.drift = Math.abs(b.drift); } else if (b.x0 > W - 140) { b.x0 = W - 140; b.drift = -Math.abs(b.drift); }
+        b.x = b.x0 + Math.sin(b.t * 1.2 + b.ph) * 54;
+        if (chance(dt * 5)) parts.add({ x: b.x + rand(-14, 14), y: b.y - 34, vx: rand(-10, 10), vy: -70, g: -60, drag: 1, color: POWERS[b.type].color, life: 0.8, size: rand(2, 5), kind: 'bubble', minY: SURF + 6 });
+        if (p.alive && Math.abs(b.x - p.x) < 84 && Math.abs(b.y - p.y) < 56) { b.dead = true; grant(b.type); }
+        else if (b.t > b.life) { b.dead = true; bubbles(b.x, b.y, 14, 26, POWERS[b.type].color); parts.ring(b.x, b.y, POWERS[b.type].color, 60, 0.35, 4); }
+      }
+
+      sweep(g.enemies); sweep(g.shots); sweep(g.torps); sweep(g.crew); sweep(g.mines); sweep(g.caps);
 
       if (g.phase === 'gameover' && g.phaseT > 2.4) g.over = true;
     }
@@ -2646,26 +2862,98 @@ button.hint:hover { color: var(--text); }
       c.fillStyle = '#fff'; c.beginPath(); c.arc(18, -2, 7, 0, TAU); c.fill();
       c.restore();
     }
+    function drawCapsule(c, type, t, alpha) {
+      const pw = POWERS[type], bob = 1 + Math.sin(t * 4.4) * 0.05;
+      c.save(); c.globalAlpha = alpha;
+      gfx.glow(c, 0, 0, 84 + Math.sin(t * 3.6) * 10, pw.color, 0.5);
+      c.scale(bob, 2 - bob);
+      // three arcs turning round the bubble
+      c.save(); c.rotate(t * 1.1); c.strokeStyle = pw.color; c.lineWidth = 3; c.lineCap = 'round'; c.globalAlpha = alpha * 0.8;
+      for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(0, 0, 45, i * TAU / 3, i * TAU / 3 + 1.1); c.stroke(); }
+      c.restore();
+      c.beginPath(); c.arc(0, 0, 34, 0, TAU); c.fillStyle = 'rgba(3,16,38,0.82)'; c.fill();
+      gfx.neon(c, pw.color, 3.5, 0.2);
+      // the sheen that makes it a bubble
+      c.strokeStyle = 'rgba(255,255,255,0.75)'; c.lineWidth = 3; c.lineCap = 'round';
+      c.beginPath(); c.arc(0, 0, 27, Math.PI * 1.08, Math.PI * 1.42); c.stroke();
+      c.fillStyle = 'rgba(255,255,255,0.6)'; c.beginPath(); c.arc(19, 18, 3, 0, TAU); c.fill();
+      icon(c, type, '#ffffff');
+      c.restore();
+    }
+    /* one cell of the gear strip: what is running and how long it has left */
+    function chip(c, x, y, type, left, total) {
+      const pw = POWERS[type], low = left < 3;
+      c.save();
+      if (low && Math.sin(g.time * 16) > 0.2) c.globalAlpha = 0.45;
+      c.beginPath(); c.roundRect(x, y, 200, 48, 10); c.fillStyle = 'rgba(2,8,22,0.74)'; c.fill();
+      c.strokeStyle = pw.color; c.lineWidth = 2; c.globalAlpha *= 0.7; c.stroke(); c.globalAlpha /= 0.7;
+      c.save(); c.translate(x + 25, y + 24); c.scale(0.78, 0.78); icon(c, type, pw.color); c.restore();
+      gfx.text(c, pw.name, x + 48, y + 17, pw.name.length > 10 ? 16 : 18, pw.color, 'left', 'ui', 700);
+      gfx.text(c, Math.ceil(left) + 's', x + 190, y + 17, 18, '#fff', 'right', 'ui', 700);
+      c.fillStyle = 'rgba(255,255,255,0.16)'; c.fillRect(x + 48, y + 31, 142, 6);
+      c.fillStyle = low ? '#ffffff' : pw.color; c.fillRect(x + 48, y + 31, 142 * clamp(left / total, 0, 1), 6);
+      c.restore();
+    }
+    /* held gear: the hull plate, or the sonar bursts with the button that spends them */
+    function heldChip(c, x, y, type, label, key) {
+      const pw = POWERS[type];
+      c.save();
+      c.beginPath(); c.roundRect(x, y, 128, 48, 10); c.fillStyle = 'rgba(2,8,22,0.74)'; c.fill();
+      c.strokeStyle = pw.color; c.lineWidth = 2; c.globalAlpha = 0.7; c.stroke(); c.globalAlpha = 1;
+      c.save(); c.translate(x + 25, y + 24); c.scale(0.78, 0.78); icon(c, type, pw.color); c.restore();
+      gfx.text(c, label, x + 48, y + 25, 22, '#fff', 'left', 'ui', 700);
+      if (key) {
+        c.beginPath(); c.arc(x + 104, y + 24, 15, 0, TAU); c.fillStyle = pw.color; c.globalAlpha = 0.9 + 0.1 * Math.sin(g.time * 5); c.fill(); c.globalAlpha = 1;
+        gfx.text(c, key, x + 104, y + 25, 20, '#06140a', 'center', 'ui', 700);
+      }
+      c.restore();
+    }
 
     function draw(c) {
-      // sky and water
+      // night sky, stars, a low moon and the far shore
       const sky = c.createLinearGradient(0, 0, 0, SURF);
-      sky.addColorStop(0, '#0a0624'); sky.addColorStop(1, '#3b1d5e');
+      sky.addColorStop(0, '#060318'); sky.addColorStop(0.7, '#24113f'); sky.addColorStop(1, '#3a1c58');
       c.fillStyle = sky; c.fillRect(-60, -60, W + 120, SURF + 60);
-      gfx.glow(c, 1500, 96, 150, '#ffd9a0', 0.5);
-      c.fillStyle = '#ffe9c4'; c.beginPath(); c.arc(1500, 96, 34, 0, TAU); c.fill();
+      c.fillStyle = '#fff';
+      for (const s of stars) { c.globalAlpha = (0.25 + 0.5 * (0.5 + 0.5 * Math.sin(g.time * (0.8 + s.z) + s.ph))) * s.z; c.fillRect(s.x, s.y, 1.5 + s.z * 2, 1.5 + s.z * 2); }
+      c.globalAlpha = 1;
+      gfx.glow(c, 1500, 96, 170, '#ffcf96', 0.26);
+      const moon = c.createRadialGradient(1488, 84, 4, 1500, 96, 36);
+      moon.addColorStop(0, '#f2dcb4'); moon.addColorStop(0.65, '#d9ae78'); moon.addColorStop(1, '#a87a4c');
+      c.fillStyle = moon; c.beginPath(); c.arc(1500, 96, 34, 0, TAU); c.fill();
+      c.fillStyle = 'rgba(120,76,44,0.34)'; c.beginPath(); c.arc(1510, 106, 8, 0, TAU); c.fill(); c.beginPath(); c.arc(1490, 88, 5, 0, TAU); c.fill(); c.beginPath(); c.arc(1514, 84, 4, 0, TAU); c.fill();
+      c.drawImage(shore, 0, SURF - 76);
+
       const sea = c.createLinearGradient(0, SURF, 0, H);
-      sea.addColorStop(0, '#0f5d86'); sea.addColorStop(0.35, '#07305a'); sea.addColorStop(1, '#020818');
+      sea.addColorStop(0, '#0a4166'); sea.addColorStop(0.3, '#052448'); sea.addColorStop(0.75, '#030d22'); sea.addColorStop(1, '#01050f');
       c.fillStyle = sea; c.fillRect(-60, SURF, W + 120, H - SURF + 60);
+      // moonlight spilling into the water under the moon
+      gfx.glow(c, 1500, SURF + 30, 330, '#ffcf96', 0.1);
 
       // light shafts
       c.save(); c.globalCompositeOperation = 'lighter'; c.fillStyle = C.water;
       for (let i = 0; i < 7; i++) {
         const x = 140 + i * 290 + Math.sin(g.time * 0.25 + i * 1.7) * 60, w = 70 + (i % 3) * 40;
-        c.globalAlpha = 0.035 + 0.02 * Math.sin(g.time * 0.6 + i);
+        c.globalAlpha = 0.028 + 0.016 * Math.sin(g.time * 0.6 + i);
         c.beginPath(); c.moveTo(x, SURF); c.lineTo(x + w, SURF); c.lineTo(x + w - 260, FLOOR); c.lineTo(x - 320, FLOOR); c.closePath(); c.fill();
       }
       c.restore();
+
+      // far spires, then caustic light rippling just under the surface
+      c.drawImage(spires, 0, H - 560);
+      c.strokeStyle = 'rgba(160,236,255,0.09)'; c.lineWidth = 3; c.lineCap = 'round';
+      for (let row = 0; row < 3; row++) {
+        const y0 = SURF + 22 + row * 20;
+        c.globalAlpha = 1 - row * 0.3;
+        c.beginPath();
+        for (let x = -60; x <= W + 60; x += 48) {
+          const on = Math.sin(x * 0.021 + row * 2.1 + g.time * (0.7 + row * 0.2)) > 0.1;
+          const y = y0 + Math.sin(x * 0.017 + g.time * 1.3 + row) * 6;
+          if (on) { c.moveTo(x, y); c.lineTo(x + 34, y + Math.sin(x * 0.05 + g.time) * 3); }
+        }
+        c.stroke();
+      }
+      c.globalAlpha = 1;
 
       // plankton
       c.fillStyle = C.light;
@@ -2677,18 +2965,25 @@ button.hint:hover { color: var(--text); }
       c.globalAlpha = 1;
 
       // kelp and seabed
-      c.strokeStyle = 'rgba(40,170,130,0.55)'; c.lineWidth = 6; c.lineCap = 'round';
+      c.lineCap = 'round';
       for (const kp of kelp) {
         const sway = Math.sin(g.time * 0.9 + kp.ph) * 26;
-        c.beginPath(); c.moveTo(kp.x, H - 30); c.quadraticCurveTo(kp.x + sway * 0.4, H - 30 - kp.h * 0.5, kp.x + sway, H - 30 - kp.h); c.stroke();
+        c.beginPath(); c.moveTo(kp.x, H - 30); c.quadraticCurveTo(kp.x + sway * 0.4, H - 30 - kp.h * 0.5, kp.x + sway, H - 30 - kp.h);
+        c.strokeStyle = 'rgba(16,84,74,0.7)'; c.lineWidth = 9; c.stroke();
+        c.strokeStyle = 'rgba(52,196,150,0.55)'; c.lineWidth = 3; c.stroke();
       }
       c.drawImage(seabed, 0, H - 190);
 
       // surface line
       c.beginPath();
       for (let x = -60; x <= W + 60; x += 30) { const y = SURF + Math.sin(x * 0.012 + g.time * 1.6) * 5 + Math.sin(x * 0.031 - g.time * 2.1) * 3; if (x === -60) c.moveTo(x, y); else c.lineTo(x, y); }
+      c.strokeStyle = 'rgba(57,215,255,0.16)'; c.lineWidth = 16; c.stroke();
       c.strokeStyle = C.water; c.lineWidth = 4; c.stroke();
       c.strokeStyle = 'rgba(255,255,255,0.6)'; c.lineWidth = 1.5; c.stroke();
+      // the moon's glitter on the swell
+      c.fillStyle = '#ffe2b8';
+      for (let i = 0; i < 9; i++) { const x = 1500 + (i - 4) * 26 + Math.sin(g.time * 1.4 + i * 2.3) * 8; c.globalAlpha = 0.25 + 0.3 * (0.5 + 0.5 * Math.sin(g.time * 3 + i * 1.9)); c.fillRect(x - 8, SURF - 7 + Math.sin(x * 0.012 + g.time * 1.6) * 5, 16, 2.5); }
+      c.globalAlpha = 1;
 
       // skimmer warning and skimmer
       if (g.skimWarn > 0 && Math.sin(g.time * 22) > 0) {
@@ -2698,6 +2993,7 @@ button.hint:hover { color: var(--text); }
       }
       if (g.skimmer) {
         const k = g.skimmer;
+        gfx.glow(c, k.x, k.y, 110, C.skim, 0.22);
         c.save(); c.translate(k.x, k.y); c.scale(k.dir, 1);
         c.beginPath(); c.moveTo(-70, -6); c.lineTo(46, -6); c.lineTo(74, -24); c.lineTo(56, 14); c.lineTo(-58, 14); c.closePath();
         c.moveTo(-30, -6); c.lineTo(-22, -30); c.lineTo(14, -30); c.lineTo(24, -6);
@@ -2713,10 +3009,27 @@ button.hint:hover { color: var(--text); }
         c.strokeStyle = C.ray; c.lineWidth = 6; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke();
       }
 
+      // the sonar ring
+      if (g.ping.on) {
+        const q = g.ping, a = clamp(1 - q.r / 2300, 0, 1);
+        c.save(); c.globalCompositeOperation = 'lighter'; c.strokeStyle = POWERS.sonar.color;
+        c.globalAlpha = a * 0.9; c.lineWidth = 10; c.beginPath(); c.arc(q.x, q.y, q.r, 0, TAU); c.stroke();
+        c.globalAlpha = a * 0.35; c.lineWidth = 34; c.stroke();
+        if (q.r > 160) { c.globalAlpha = a * 0.5; c.lineWidth = 4; c.beginPath(); c.arc(q.x, q.y, q.r - 130, 0, TAU); c.stroke(); }
+        c.restore();
+      }
+
       // crew
       for (const d of g.crew) {
         drawCrew(c, d.x, d.y + Math.sin(d.t * 2) * 6, d.t, d.dir, 1);
         if (Math.sin(d.t * 5) > 0.2) gfx.glow(c, d.x, d.y - 16, 26, C.crew, 0.8);
+        if (d.called > 0) { c.strokeStyle = POWERS.sonar.color; c.lineWidth = 3; c.globalAlpha = clamp(d.called, 0, 1) * 0.8; c.beginPath(); c.arc(d.x, d.y, 34 + Math.sin(d.t * 8) * 4, 0, TAU); c.stroke(); c.globalAlpha = 1; }
+      }
+
+      // supply bubbles
+      for (const b of g.caps) {
+        const left = b.life - b.t, a = left < 3 ? (Math.sin(g.time * 18) > 0 ? 0.35 : 0.9) : Math.min(1, b.t * 3);
+        c.save(); c.translate(b.x, b.y); drawCapsule(c, b.type, b.t + b.ph, a); c.restore();
       }
 
       // mines
@@ -2733,21 +3046,31 @@ button.hint:hover { color: var(--text); }
 
       // enemies
       for (const e of g.enemies) {
+        const stunned = e.stun > 0, base = e.kind === 'ray' ? C.ray : C.hunter;
+        // a stunned one goes dull and flickers back toward its own colour as the stun wears off
+        const col = stunned && (e.stun > 0.8 || Math.sin(g.time * 24) > 0) ? '#7f93a8' : base;
+        gfx.glow(c, e.x, e.y, 70, base, stunned ? 0.06 : 0.16);
         c.save(); c.translate(e.x, e.y); c.scale(e.dir, 1);
         if (e.kind === 'ray') {
-          const flap = Math.sin(g.time * 7 + e.ph) * 14;
+          const flap = stunned ? 4 : Math.sin(g.time * 7 + e.ph) * 14;
           c.beginPath();
           c.moveTo(42, 0); c.quadraticCurveTo(10, -10, -6, -26 - flap); c.lineTo(-22, -4); c.lineTo(-58, 0); c.lineTo(-22, 4); c.lineTo(-6, 26 + flap); c.quadraticCurveTo(10, 10, 42, 0); c.closePath();
-          gfx.neon(c, C.ray, 4, 0.22);
+          gfx.neon(c, col, 4, 0.22);
           c.fillStyle = '#fff'; c.beginPath(); c.arc(22, -2, 4, 0, TAU); c.fill();
         } else {
           c.beginPath();
           c.moveTo(62, 0); c.lineTo(40, -18); c.lineTo(8, -18); c.lineTo(2, -36); c.lineTo(-18, -36); c.lineTo(-22, -18); c.lineTo(-48, -18); c.lineTo(-62, 0); c.lineTo(-48, 18); c.lineTo(40, 18); c.closePath();
           c.moveTo(-62, 0); c.lineTo(-76, -14); c.moveTo(-62, 0); c.lineTo(-76, 14);
-          gfx.neon(c, C.hunter, 4, 0.22);
-          c.fillStyle = e.cool < 0.5 ? '#fff' : C.hunter; c.fillRect(30, -5, 14, 8);
+          gfx.neon(c, col, 4, 0.22);
+          c.fillStyle = !stunned && e.cool < 0.5 ? '#fff' : col; c.fillRect(30, -5, 14, 8);
         }
         c.restore();
+        if (stunned) {
+          c.save(); c.translate(e.x, e.y - e.hh - 26); c.rotate(g.time * 5);
+          c.strokeStyle = POWERS.sonar.color; c.lineWidth = 3; c.lineCap = 'round'; c.globalAlpha = clamp(e.stun, 0, 1);
+          c.beginPath(); c.arc(0, 0, 11, 0, 2); c.stroke(); c.beginPath(); c.arc(0, 0, 11, Math.PI, Math.PI + 2); c.stroke();
+          c.restore();
+        }
       }
 
       // torpedoes
@@ -2756,45 +3079,120 @@ button.hint:hover { color: var(--text); }
         c.fillStyle = '#ffd0d0'; c.beginPath(); c.roundRect(t.x - 20, t.y - 5, 40, 10, 5); c.fill();
       }
       for (const s of g.shots) {
-        gfx.glow(c, s.x, s.y, 36, C.water, 0.8);
-        c.fillStyle = '#fff'; c.beginPath(); c.roundRect(s.x - 22, s.y - 4, 44, 8, 4); c.fill();
+        if (s.lance) {
+          gfx.glow(c, s.x, s.y, 50, POWERS.lance.color, 0.9);
+          c.fillStyle = POWERS.lance.color; c.globalAlpha = 0.5; c.beginPath(); c.roundRect(s.x - (s.dir > 0 ? 96 : 0), s.y - 3, 96, 6, 3); c.fill(); c.globalAlpha = 1;
+          c.fillStyle = '#fff'; c.beginPath(); c.moveTo(s.x + s.dir * 34, s.y); c.lineTo(s.x - s.dir * 30, s.y - 5); c.lineTo(s.x - s.dir * 30, s.y + 5); c.closePath(); c.fill();
+        } else {
+          gfx.glow(c, s.x, s.y, 36, s.cross ? POWERS.cross.color : C.water, 0.8);
+          c.fillStyle = '#fff'; c.beginPath(); c.roundRect(s.x - 22, s.y - 4, 44, 8, 4); c.fill();
+        }
       }
 
       // the sub
       if (p.alive && (p.inv <= 0 || Math.sin(g.time * 30) > -0.3)) {
-        const bob = Math.sin(g.time * 2.2) * 3, tilt = clamp(p.vy / 480, -1, 1) * 0.14;
+        const bob = Math.sin(g.time * 2.2) * 3, tilt = clamp(p.vy / 480, -1, 1) * 0.14, fast = p.screw > 0;
         // headlight cone, clipped so it never shines above the waterline
         c.save();
         c.beginPath(); c.rect(-60, SURF + 4, W + 120, H); c.clip();
         c.translate(p.x, p.y + bob); c.scale(p.face, 1); c.rotate(tilt);
         const cone = c.createLinearGradient(60, 0, 520, 0);
-        cone.addColorStop(0, 'rgba(191,246,255,0.26)'); cone.addColorStop(1, 'rgba(191,246,255,0)');
+        cone.addColorStop(0, 'rgba(191,246,255,0.22)'); cone.addColorStop(1, 'rgba(191,246,255,0)');
         c.globalCompositeOperation = 'lighter'; c.fillStyle = cone;
         c.beginPath(); c.moveTo(58, -6); c.lineTo(520, -110); c.lineTo(520, 120); c.lineTo(58, 8); c.closePath(); c.fill();
         c.restore();
+        if (g.pickFx > 0) gfx.glow(c, p.x, p.y, 120 + (1 - g.pickFx) * 150, g.pickCol, g.pickFx * 0.8);
         c.save(); c.translate(p.x, p.y + bob); c.scale(p.face, 1); c.rotate(tilt);
-        subPath(c); gfx.neon(c, C.sub, 4, 0.25);
+        if (fast) {            // the swift screw churns a bright wash behind
+          c.strokeStyle = POWERS.screw.color; c.lineWidth = 3; c.lineCap = 'round';
+          for (let i = 0; i < 4; i++) { const yy = -15 + i * 10, l = 30 + ((g.time * 260 + i * 37) % 60); c.globalAlpha = 0.55 - (l - 30) / 110; c.beginPath(); c.moveTo(-78 - l * 0.4, yy); c.lineTo(-78 - l * 1.4, yy); c.stroke(); }
+          c.globalAlpha = 1;
+        }
+        if (p.reserve > 0) {   // the air tank slung under the hull, emptying as it is used
+          c.beginPath(); c.roundRect(-30, 24, 54, 13, 6); c.fillStyle = 'rgba(3,16,38,0.8)'; c.fill();
+          c.strokeStyle = POWERS.air.color; c.lineWidth = 3; c.stroke();
+          c.fillStyle = POWERS.air.color; c.beginPath(); c.roundRect(-27, 27, 48 * clamp(p.reserve / RESERVE, 0, 1), 7, 3); c.fill();
+        }
+        subPath(c);
+        const hull = c.createLinearGradient(0, -40, 0, 24);
+        hull.addColorStop(0, 'rgba(120,84,20,0.75)'); hull.addColorStop(1, 'rgba(34,20,4,0.75)');
+        c.fillStyle = hull; c.fill();
+        gfx.neon(c, C.sub, 4, 0.12);
+        c.strokeStyle = 'rgba(255,240,200,0.5)'; c.lineWidth = 2; c.beginPath(); c.moveTo(-34, -15); c.quadraticCurveTo(10, -19, 44, -11); c.stroke();
         c.fillStyle = C.light; c.beginPath(); c.arc(30, -2, 7, 0, TAU); c.arc(8, -2, 6, 0, TAU); c.arc(-14, -2, 6, 0, TAU); c.fill();
-        c.strokeStyle = '#fff'; c.lineWidth = 3; const pr = Math.sin(p.prop) * 16;
+        c.strokeStyle = fast ? POWERS.screw.color : '#fff'; c.lineWidth = fast ? 4 : 3; const pr = Math.sin(p.prop) * (fast ? 21 : 16);
         c.beginPath(); c.moveTo(-72, -pr); c.lineTo(-72, pr); c.stroke();
+        if (p.cross > 0) {     // a second tube at the stern, lit like the bow
+          c.fillStyle = POWERS.cross.color; c.fillRect(-66, 5, 22, 7); c.fillRect(44, 5, 20, 7);
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(-68, 8.5, 3.5, 0, TAU); c.arc(65, 8.5, 3.5, 0, TAU); c.fill();
+        }
+        if (p.lance > 0) {     // the lance rides on the bow
+          c.beginPath(); c.moveTo(56, -6); c.lineTo(104, 0); c.lineTo(56, 6); c.closePath(); c.fillStyle = POWERS.lance.color; c.fill();
+          c.strokeStyle = '#fff'; c.lineWidth = 2; c.beginPath(); c.moveTo(62, 0); c.lineTo(100, 0); c.stroke();
+        }
+        if (p.sonar > 0) {     // the sonar dish on the tower, one ring for each burst carried
+          c.strokeStyle = POWERS.sonar.color; c.lineWidth = 3; c.lineCap = 'round';
+          for (let i = 0; i < p.sonar; i++) { c.globalAlpha = 0.5 + 0.5 * Math.sin(g.time * 6 - i * 1.4); c.beginPath(); c.arc(6, -44, 9 + i * 8, Math.PI * 1.15, Math.PI * 1.85); c.stroke(); }
+          c.globalAlpha = 1; c.fillStyle = POWERS.sonar.color; c.beginPath(); c.arc(6, -44, 4, 0, TAU); c.fill();
+        }
+        if (p.plate) {         // plating bolted round the hull
+          const col = POWERS.plate.color, s = 1.16 + p.plateFx * 0.3;
+          c.save(); c.scale(s, 1.3 + p.plateFx * 0.3);
+          c.beginPath(); c.moveTo(-50, 0); c.quadraticCurveTo(-50, -22, -16, -22); c.lineTo(22, -22); c.quadraticCurveTo(56, -22, 62, 0); c.quadraticCurveTo(56, 22, 26, 22); c.lineTo(-16, 22); c.quadraticCurveTo(-50, 22, -50, 0); c.closePath();
+          c.restore();
+          c.globalAlpha = 0.1; c.fillStyle = col; c.fill();
+          c.globalAlpha = 0.9; c.strokeStyle = col; c.lineWidth = 4; c.setLineDash(PLATE_DASH); c.lineDashOffset = -g.time * 30; c.stroke(); c.setLineDash(NODASH);
+          c.globalAlpha = 1;
+        }
         c.restore();
-        gfx.glow(c, p.x, p.y, 110, C.sub, 0.22);
+        gfx.glow(c, p.x, p.y, 110, C.sub, 0.2);
+        if (p.plate) gfx.glow(c, p.x, p.y, 140, POWERS.plate.color, 0.2);
       }
 
       parts.draw(c); pops.draw(c);
       if (AG.demo) return;
+
+      // soft shade behind the read-outs along the bottom
+      const bot = c.createLinearGradient(0, H - 120, 0, H);
+      bot.addColorStop(0, 'rgba(1,4,12,0)'); bot.addColorStop(1, 'rgba(1,4,12,0.72)');
+      c.fillStyle = bot; c.fillRect(-60, H - 120, W + 120, 180);
 
       AG.hud(c, {
         score: g.score, best: AG.scores.get('deep'), lives: g.lives, label: 'DEPTH ROUND ' + g.round, accent: C.sub,
         mult: g.round,
         lifeIcon(k) { k.scale(0.34, 0.34); subPath(k); k.fillStyle = C.sub; k.fill(); }
       });
-      AG.gauge(c, 700, H - 62, 520, 22, p.o2, C.water, 'OXYGEN', p.o2 < 0.25 && p.alive);
+      AG.gauge(c, 810, H - 62, 410, 22, p.o2, C.water, 'OXYGEN', p.o2 < 0.25 && p.alive);
+      if (p.reserve > 0) {     // the reserve sits on top of the main tank, to the same scale
+        const w = 410 * p.reserve;
+        c.fillStyle = 'rgba(2,8,22,0.7)'; c.fillRect(808, H - 86, 410 * RESERVE + 4, 12);
+        c.fillStyle = POWERS.air.color; c.fillRect(810, H - 84, w, 8);
+        gfx.text(c, 'RESERVE', 810 + 410 * RESERVE + 14, H - 79, 18, POWERS.air.color, 'left', 'ui', 700);
+      }
       for (let i = 0; i < HOLD; i++) drawCrew(c, 1290 + i * 62, H - 50, i < p.crew ? g.time : 0, 1, i < p.crew ? 1 : 0.22);
+
+      // the gear strip: timed bubbles on the left with their clocks, held gear on the right
+      let px = 64;
+      if (p.cross > 0) { chip(c, px, H - 76, 'cross', p.cross, POWERS.cross.time); px += 208; }
+      if (p.lance > 0) { chip(c, px, H - 76, 'lance', p.lance, POWERS.lance.time); px += 208; }
+      if (p.screw > 0) { chip(c, px, H - 76, 'screw', p.screw, POWERS.screw.time); px += 208; }
+      let hx = W - 64 - 128;
+      if (p.sonar > 0) { heldChip(c, hx, H - 76, 'sonar', 'x' + p.sonar, AG.settings.prompts === 'keys' ? 'X' : 'B'); hx -= 136; }
+      if (p.plate) heldChip(c, hx, H - 76, 'plate', 'READY', '');
+
+      // the callout that names a bubble as it is picked up, up in the sky where it covers nothing
+      const q = g.call;
+      if (q.t < 1.9) {
+        const a = clamp(Math.min(q.t * 7, (1.9 - q.t) * 3), 0, 1), pop = 1 + Math.max(0, 0.14 - q.t) * 2.4;
+        c.globalAlpha = a * 0.3; gfx.text(c, q.name, W / 2, 111, 40 * pop, q.color, 'center', 'display');
+        c.globalAlpha = a; gfx.text(c, q.name, W / 2, 106, 40 * pop, '#fff', 'center', 'display');
+        gfx.text(c, q.sub, W / 2, 146, 24, q.color, 'center', 'ui', 700);
+        c.globalAlpha = 1;
+      }
       banner.draw(c);
     }
 
-    /* attract-mode pilot: fetch crew, avoid what is coming down the lane, surface for air */
+    /* attract-mode pilot: fetch crew, avoid what is coming down the lane, surface for air, and take a supply bubble when there is air to spare */
     function ai(ctl) {
       ctl.mx = 0; ctl.my = 0; ctl.fire = false;
       if (!p.alive) return;
@@ -2804,25 +3202,37 @@ button.hint:hover { color: var(--text); }
       else {
         let best = 1e9, tgt = null;
         for (const d of g.crew) { const dd = Math.abs(d.x - p.x) + Math.abs(d.y - p.y) * 1.5; if (dd < best && d.x > 80 && d.x < W - 80) { best = dd; tgt = d; } }
+        // a bubble is worth the trip if it is no further than the nearest swimmer, or there is nobody to fetch
+        if (p.o2 + p.reserve > 0.55) for (const b of g.caps) { const dd = Math.abs(b.x - p.x) + Math.abs(b.y - p.y) * 1.5 - 160; if (dd < best && b.life - b.t > 1.5) { best = dd; tgt = b; } }
         if (tgt) { tx = tgt.x; ty = tgt.y; }
         else { tx = W / 2 + Math.sin(g.time * 0.5) * 560; ty = 400; }
       }
       ctl.mx = clamp((tx - p.x) / 90, -1, 1); ctl.my = clamp((ty - p.y) / 60, -1, 1);
       // threats: step out of a lane something is coming down, and shoot what is in front
-      let push = 0;
-      const threats = g.enemies.concat(g.torps.map(t => ({ x: t.x, y: t.y, dir: t.dir, hh: 12 })));
-      for (const e of threats) {
+      let push = 0, close = 0;
+      for (const e of g.enemies) {
         const dy = e.y - p.y, closing = (p.x - e.x) * e.dir;
         if (Math.abs(dy) < 74 && closing > -60 && closing < 420) {
-          if (!e.speed || closing < 300) push += (dy > 0 ? -1 : 1) * (1.4 - Math.abs(dy) / 74);
-          if (Math.abs(dy) < 34 && e.hw) { ctl.fire = true; if ((e.x - p.x) * p.face < 0 && !urgent) ctl.mx = e.x > p.x ? 1 : -1; }
+          if (closing < 300) { push += (dy > 0 ? -1 : 1) * (1.4 - Math.abs(dy) / 74); if (e.stun <= 0) close++; }
+          if (Math.abs(dy) < 34) { ctl.fire = true; if ((e.x - p.x) * p.face < 0 && !urgent && p.cross <= 0) ctl.mx = e.x > p.x ? 1 : -1; }
         }
+      }
+      for (const t of g.torps) {
+        const dy = t.y - p.y, closing = (p.x - t.x) * t.dir;
+        if (Math.abs(dy) < 74 && closing > -60 && closing < 420) { push += (dy > 0 ? -1 : 1) * (1.4 - Math.abs(dy) / 74); if (closing < 260 && Math.abs(dy) < 44) close += 2; }
       }
       for (const m of g.mines) { const d = Math.hypot(m.x - p.x, m.y - p.y); if (d < 190) { ctl.mx = clamp(ctl.mx + (p.x - m.x) / d * 1.5, -1, 1); push += (p.y - m.y) / d * 1.5; } }
       if (g.skimmer && p.y < SURF + 120) push += 2;
       if (g.skimWarn > 0 && surfaced) push += 2;
       if (push) ctl.my = clamp(ctl.my * 0.4 + push, -1, 1);
+      // spend a sonar burst when the lane is closing in
+      if (p.sonar > 0 && close >= 2) { ctl.alt = true; ctl.altHit = true; }
     }
+
+    // for testing: hand the sub a bubble's effect, or put one in the water
+    g.give = grant;
+    g.floatCapsule = (type, x, y, vy) => dropCapsule(x === undefined ? W / 2 : x, y === undefined ? 500 : y, vy === undefined ? 58 : vy, type);
+    g.powers = POWERS;
 
     return { update, draw, ai, state: g, get over() { return g.over; }, get score() { return g.score; }, summary: () => 'Depth round ' + g.round + ' \u00b7 ' + g.delivered + ' crew home' };
   }
@@ -2832,8 +3242,8 @@ button.hint:hover { color: var(--text); }
     genre: 'Submarine rescue',
     tagline: 'Crew are stranded in the dark. Bring four home at a time, and surface before the oxygen runs out.',
     accent: '#ffc247', accent2: '#39d7ff',
-    controls: [['Steer', 'stick'], ['Torpedo', 'A']],
-    tips: 'Shooting a mine takes out everything near it.',
+    controls: [['Steer', 'stick'], ['Torpedo', 'A'], ['Sonar burst', 'B']],
+    tips: 'Shooting a mine takes out everything near it. Supply bubbles sink from the surface: swim through one before it bursts.',
     create
   });
 })();
@@ -2842,14 +3252,16 @@ button.hint:hover { color: var(--text); }
 /* js/games/torrent-run.js */
 'use strict';
 /* Torrent Run: a river-run shooter. Thread the canyon at speed, shoot what blocks the water,
-   and fly over fuel pontoons to top up. Each sector ends at a floodgate you have to break. */
+   and fly over fuel pontoons to top up. Each sector ends at a floodgate you have to break.
+   Supply skiffs (and the odd raider or shore gun) spill power capsules that drift on the current. */
 (function () {
   const { clamp, rand, randi, pick, chance, TAU, damp, lerp, smooth } = AG.u;
   const W = AG.W, H = AG.H, gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx;
 
   const C = {
-    jet: '#7dfcff', shot: '#f4ffff', bank: '#ff4fa0', land0: '#1a0930', land1: '#0d0420', water0: '#071a3d', water1: '#0b2c63',
-    flow: '#3fb8ff', fuel: '#c8ff3d', barge: '#ffb347', rotor: '#ff6ad5', jetE: '#ff4d4d', turret: '#b78bff', gate: '#ffe066', pine: '#2fe0b0'
+    jet: '#7dfcff', shot: '#f4ffff', bank: '#ff4fa0', land0: '#170a2c', land1: '#0a0419', water0: '#04102c', water1: '#082454',
+    flow: '#3fb8ff', fuel: '#c8ff3d', barge: '#ffb347', rotor: '#ff6ad5', jetE: '#ff4d4d', turret: '#b78bff', gate: '#ffe066', pine: '#2fe0b0',
+    skiff: '#fff3b0'
   };
   const SEG = 260, PER = 80;              // river control points every SEG pixels; PER segments per sector
   const SLOPE = 235;                      // the most a bank may move sideways per segment, so every bend can be flown
@@ -2857,16 +3269,65 @@ button.hint:hover { color: var(--text); }
   const PY = 850;                         // the jet's fixed height on screen
   const hash = (a, b) => { let h = (a * 374761393 + b * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
+  /* power capsules. Three run on a timer (the gun pattern, the rate of fire, the fuel burn); two are held until used
+     (the deflector takes one hit, surge charges are spent with the secondary button). */
+  const POWERS = {
+    twin: { name: 'TWIN LANCE', sub: 'Two shots abreast', color: '#6fe9ff', time: 14 },
+    fan: { name: 'FAN BURST', sub: 'Three shots in a fan', color: '#ff9a4d', time: 12 },
+    rapid: { name: 'OVERDRIVE', sub: 'Guns cycle twice as fast', color: '#ffe45c', time: 10 },
+    lean: { name: 'LEAN BURN', sub: 'Fuel lasts twice as long', color: '#5dffa8', time: 16 },
+    shield: { name: 'DEFLECTOR', sub: 'Takes one hit for you', color: '#a596ff', time: 0 },
+    surge: { name: 'SURGE CHARGE', sub: 'Clears the river ahead', color: '#ff6ad5', time: 0 }
+  };
+  const TYPES = ['twin', 'rapid', 'lean', 'shield', 'fan', 'surge'];
+  const WEIGHT = [0, 0, 0, 0, 0, 0];
+  const DASH = [13, 11], CPDASH = [26, 22], NODASH = [];
+  const MAX_SURGE = 2;
+
+  /* a capsule's glyph, drawn in a 32 pixel box around the origin */
+  function icon(c, type, col) {
+    c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 4; c.lineCap = 'round'; c.lineJoin = 'round';
+    c.beginPath();
+    if (type === 'twin') {
+      c.moveTo(-8, 13); c.lineTo(-8, -12); c.moveTo(-13, -6); c.lineTo(-8, -13); c.lineTo(-3, -6);
+      c.moveTo(8, 13); c.lineTo(8, -12); c.moveTo(3, -6); c.lineTo(8, -13); c.lineTo(13, -6); c.stroke();
+    } else if (type === 'fan') {
+      c.moveTo(0, 3); c.lineTo(0, -14); c.moveTo(-6, 5); c.lineTo(-14, -8); c.moveTo(6, 5); c.lineTo(14, -8); c.stroke();
+      c.beginPath(); c.arc(0, 12, 4, 0, TAU); c.fill();
+    }
+    else if (type === 'rapid') { c.moveTo(-11, -1); c.lineTo(0, -12); c.lineTo(11, -1); c.moveTo(-11, 12); c.lineTo(0, 1); c.lineTo(11, 12); c.stroke(); }
+    else if (type === 'lean') {
+      c.moveTo(0, -15); c.bezierCurveTo(4, -6, 11, -1, 11, 5); c.arc(0, 5, 11, 0, Math.PI); c.bezierCurveTo(-11, -1, -4, -6, 0, -15); c.closePath(); c.stroke();
+      c.beginPath(); c.arc(0, 6, 4, 0, TAU); c.fill();
+    } else if (type === 'shield') {
+      c.moveTo(0, -14); c.lineTo(12, -9); c.lineTo(12, 1); c.quadraticCurveTo(11, 10, 0, 15); c.quadraticCurveTo(-11, 10, -12, 1); c.lineTo(-12, -9); c.closePath(); c.stroke();
+    } else {
+      for (let i = 0; i < 8; i++) { const a = i / 8 * TAU, r0 = 8, r1 = i % 2 ? 12 : 16; c.moveTo(Math.cos(a) * r0, Math.sin(a) * r0); c.lineTo(Math.cos(a) * r1, Math.sin(a) * r1); }
+      c.stroke(); c.beginPath(); c.arc(0, 0, 4, 0, TAU); c.fill();
+    }
+  }
+  function hexPath(c, r) {
+    c.beginPath();
+    for (let i = 0; i < 6; i++) { const a = i / 6 * TAU + Math.PI / 6; if (i) c.lineTo(Math.cos(a) * r, Math.sin(a) * r); else c.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
+    c.closePath();
+  }
+
   function create() {
     const parts = new AG.Particles(800), pops = new AG.Popups(), banner = new AG.Banner();
     const g = {
       score: 0, over: false, lives: 3, time: 0, phase: 'play', phaseT: 0,
       dist: 0, speed: 560, checkpoint: 0, sector: 1, best: 0,
-      cx: [], hw: [], isles: [], ents: [], gates: [], shots: [], orbs: [], sinceFuel: 2, made: -1, lastIsle: -9,
+      cx: [], hw: [], isles: [], ents: [], gates: [], shots: [], orbs: [], caps: [], sinceFuel: 2, made: -1, lastIsle: -9,
+      sinceCap: 22, capGap: 32, lastCap: '', dropCool: 0, surgeCool: 0, pickFx: 0, pickCol: '#fff', stats: {},
+      call: { t: 9, name: '', sub: '', color: '#fff' },
       fuelTick: 0, alarmT: 0, nextLife: 6000, distScore: 0,
-      p: { x: W / 2, vx: 0, alive: true, respawn: 0, inv: 2, cool: 0, fuel: 1, refuel: false }
+      p: { x: W / 2, vx: 0, alive: true, respawn: 0, inv: 2, cool: 0, fuel: 1, refuel: false, gun: '', gunT: 0, rapid: 0, lean: 0, shield: false, shieldFx: 0, surge: 0 }
     };
     const p = g.p;
+    const rows = [];                         // river edges sampled down the screen, reused every frame
+    for (let y = -80; y <= H + 80; y += 26) rows.push({ y, l: 0, r: 0 });
+    const isleW = new Float32Array(21);
+    const CH = { c: 0, h: 0 };
 
     /* ---- the river: built one segment at a time, a random walk that narrows with each sector ---- */
     function ensure(i) {
@@ -2904,10 +3365,16 @@ button.hint:hover { color: var(--text); }
       }
       const side = () => (chance(0.5) ? 1 : -1);
       const lane = m => (isle ? isle.cx + side() * (isle.iw + Math.max(110, (hw - Math.abs(cx - isle.cx) - isle.iw) / 2)) : inChannel(m));
-      g.sinceFuel++;
+      g.sinceFuel++; g.sinceCap++;
       if (g.sinceFuel >= 4 + (chance(0.4) ? 1 : 0)) {
         g.sinceFuel = 0;
         add({ kind: 'fuel', x: lane(110), wy, hw: 46, hh: 70, hp: 1, pts: 80 });
+        return;
+      }
+      // a supply skiff every so often: it carries a power capsule and takes the place of whatever would have been here
+      if (g.sinceCap >= g.capGap) {
+        g.sinceCap = 0; g.capGap = randi(34, 48);
+        add({ kind: 'skiff', x: lane(120), wy, vx: isle ? 0 : side() * rand(140, 200), hw: 48, hh: 26, hp: 1, pts: 120 });
         return;
       }
       const roll = Math.random();
@@ -2924,22 +3391,39 @@ button.hint:hover { color: var(--text); }
       const t = smooth(f - i);
       return { c: lerp(g.cx[i], g.cx[i + 1], t), h: lerp(g.hw[i], g.hw[i + 1], t) };
     }
-    function isleAt(wy) {
+    /* the same, written into a shared object: for the loops that ask many times a frame */
+    function chan(wy) {
+      const f = Math.max(0, wy / SEG), i = Math.floor(f);
+      ensure(i + 1);
+      const t = smooth(f - i);
+      CH.c = lerp(g.cx[i], g.cx[i + 1], t); CH.h = lerp(g.hw[i], g.hw[i + 1], t);
+      return CH;
+    }
+    /* half-width of the island at a world height (0 if none), given the channel's half-width there; its centre goes in isleC */
+    let isleC = 0;
+    function isleHalf(wy, h) {
       for (const s of g.isles) if (wy > s.y0 && wy < s.y1) {
         const t = (wy - s.y0) / (s.y1 - s.y0);
         // an island never squeezes the water either side of it below a flyable width
-        const w = Math.min(s.iw * Math.pow(Math.sin(Math.PI * t), 0.7), channel(wy).h - 200);
-        return w > 4 ? { c: s.cx, w } : null;
+        const w = Math.min(s.iw * Math.pow(Math.sin(Math.PI * t), 0.7), h - 200);
+        isleC = s.cx;
+        return w > 4 ? w : 0;
       }
-      return null;
+      return 0;
+    }
+    function isleAt(wy) {
+      const w = isleHalf(wy, chan(wy).h);
+      return w ? { c: isleC, w } : null;
     }
     function onLand(x, wy, margin) {
-      const ch = channel(wy);
+      const ch = chan(wy);
       if (Math.abs(x - ch.c) > ch.h - margin) return true;
-      const s = isleAt(wy);
-      return !!s && Math.abs(x - s.c) < s.w + margin;
+      const w = isleHalf(wy, ch.h);
+      return w > 0 && Math.abs(x - isleC) < w + margin;
     }
     const sy = wy => PY - (wy - g.dist);
+    /* drop the dead from a list without making a new one */
+    function sweep(a) { let n = 0; for (let i = 0; i < a.length; i++) if (!a[i].dead) a[n++] = a[i]; a.length = n; }
 
     function addScore(n, x, y, color) {
       const v = n * (g.speed > 780 ? 2 : 1);
@@ -2948,15 +3432,91 @@ button.hint:hover { color: var(--text); }
       if (g.score >= g.nextLife) { g.nextLife += 12000; g.lives++; sfx.extra(); banner.show('EXTRA JET', '', C.jet, 1.2); }
     }
 
-    function crash(why) {
+    /* ---- power capsules ---- */
+    function tally(k) { g.stats[k] = (g.stats[k] || 0) + 1; }      // what was picked up and used, for testing
+    function rollPower() {
+      // the gun and engine capsules are common from the start; the fan, the deflector and the surge turn up more in later sectors
+      const n = g.sector - 1;
+      WEIGHT[0] = 3; WEIGHT[1] = 3; WEIGHT[2] = 2.2; WEIGHT[3] = 1 + Math.min(n, 2) * 0.5; WEIGHT[4] = n >= 1 ? 2.4 : 0.5; WEIGHT[5] = n >= 1 ? 1.3 + Math.min(n, 3) * 0.2 : 0.3;
+      let sum = 0;
+      for (let i = 0; i < TYPES.length; i++) { if (TYPES[i] === g.lastCap) WEIGHT[i] = 0; sum += WEIGHT[i]; }
+      let r = Math.random() * sum;
+      for (let i = 0; i < TYPES.length; i++) { r -= WEIGHT[i]; if (r <= 0) return TYPES[i]; }
+      return TYPES[0];
+    }
+    function dropCapsule(x, wy, type) {
+      if (g.caps.length >= 3) return;
+      type = POWERS[type] ? type : rollPower();
+      g.lastCap = type; g.dropCool = 9;
+      g.caps.push({ type, x, wy, vx: (chance(0.5) ? 1 : -1) * rand(70, 120), t: rand(TAU), dead: false });
+    }
+    function grant(type) {
+      const pw = POWERS[type];
+      if (!pw) return;
+      let spare = false;
+      if (type === 'twin' || type === 'fan') { p.gun = type; p.gunT = pw.time; }        // one gun pattern at a time: a new one replaces the old
+      else if (type === 'rapid') p.rapid = pw.time;                                     // the same capsule again tops its timer back up
+      else if (type === 'lean') { p.lean = pw.time; p.fuel = Math.min(1, p.fuel + 0.15); }
+      else if (type === 'shield') { spare = p.shield; p.shield = true; p.shieldFx = 1; }
+      else if (type === 'surge') { spare = p.surge >= MAX_SURGE; p.surge = Math.min(MAX_SURGE, p.surge + 1); }
+      tally(type);
+      g.call.name = pw.name; g.call.sub = spare ? 'Already carried: bonus points' : pw.sub; g.call.color = pw.color; g.call.t = 0;
+      g.pickFx = 1; g.pickCol = pw.color;
+      pops.add(p.x, PY - 100, pw.name, pw.color, 36);
+      parts.ring(p.x, PY, pw.color, 180, 0.5, 9); parts.ring(p.x, PY, '#ffffff', 96, 0.3, 5);
+      parts.burst(p.x, PY, pw.color, 18, 460, { life: 0.5, size: 4 });
+      sfx.power(); fx.flash(pw.color, 0.14); AG.input.rumble(0.3, 0.7, 180);
+      addScore(spare ? 300 : 50);
+    }
+    function expire(type) {
+      const pw = POWERS[type];
+      pops.add(p.x, PY - 96, pw.name + ' SPENT', '#d8dcf0', 26);
+      parts.ring(p.x, PY, pw.color, 90, 0.35, 4);
+      if (!AG.demo) sfx.back();
+    }
+    /* count a timer down, tick through its last three seconds, and say when it has run out */
+    function runDown(v, dt) {
+      const n = v - dt;
+      if (n > 0 && n < 3 && Math.ceil(n) !== Math.ceil(v)) sfx.tick(980);
+      return n;
+    }
+    function dropPowers() { p.gun = ''; p.gunT = p.rapid = p.lean = 0; p.shield = false; }
+
+    function breakGate(gt) {
+      gt.dead = true; g.checkpoint = gt.wy + 60;
+      const ch = channel(gt.wy), gy = sy(gt.wy);
+      for (let x = ch.c - ch.h; x <= ch.c + ch.h; x += 60) parts.burst(x, gy, C.gate, 10, 620, { life: 0.9, size: 5 });
+      parts.ring(ch.c, gy, C.gate, 420, 0.7, 12);
+      addScore(500, ch.c, gy - 50, C.gate);
+      banner.show('SECTOR ' + (gt.n + 1), 'Floodgate down \u00b7 checkpoint', C.gate, 2);
+      sfx.bigBoom(); sfx.clear(); fx.shake(0.5); fx.flash(C.gate, 0.2); AG.input.rumble(0.8, 0.8, 380);
+    }
+
+    /* the deflector takes the hit: it bursts, shoves the jet back over open water and leaves a moment's grace */
+    function deflect() {
+      const col = POWERS.shield.color;
+      p.shield = false; p.inv = 1.4; tally('deflected');
+      const ch = channel(g.dist), s = isleAt(g.dist);
+      let nx = clamp(p.x, ch.c - ch.h + 70, ch.c + ch.h - 70);
+      if (s && Math.abs(nx - s.c) < s.w + 70) nx = s.c + (p.x >= s.c ? 1 : -1) * (s.w + 70);
+      if (nx !== p.x) { p.vx = (nx > p.x ? 1 : -1) * 260; p.x = nx; }
+      parts.ring(p.x, PY, col, 200, 0.5, 10); parts.ring(p.x, PY, '#ffffff', 110, 0.3, 5);
+      parts.burst(p.x, PY, col, 30, 620, { life: 0.6, size: 5 });
+      pops.add(p.x, PY - 96, 'DEFLECTOR SPENT', col, 30);
+      sfx.hit(0); sfx.dash(); fx.shake(0.35); fx.flash(col, 0.14); AG.input.rumble(0.7, 0.6, 220);
+    }
+    /* hard: nothing can absorb it (an empty tank) */
+    function crash(why, hard) {
       if (!p.alive || p.inv > 0) return;
+      if (p.shield && !hard) { deflect(); return; }
       p.alive = false; p.respawn = 1.8; g.lives--; g.speed = 0;
+      dropPowers();
       parts.burst(p.x, PY, C.jet, 60, 900, { life: 1, size: 6 });
       parts.burst(p.x, PY, '#ffb347', 30, 600, { life: 0.8, size: 5 });
       parts.ring(p.x, PY, C.jet, 260, 0.7, 10);
       sfx.bigBoom(); fx.shake(0.9); fx.flash('#ff4d4d', 0.3); fx.hitstop(0.09); AG.input.rumble(1, 0.9, 560);
       pops.add(p.x, PY - 80, why, '#fff', 34);
-      g.orbs.length = 0; g.shots.length = 0;
+      g.orbs.length = 0; g.shots.length = 0; g.caps.length = 0;
       if (g.lives <= 0) { g.phase = 'gameover'; g.phaseT = 0; banner.show('RUN OVER', 'Sector ' + g.sector, C.jetE, 2.4); }
     }
     function respawn() {
@@ -2965,19 +3525,52 @@ button.hint:hover { color: var(--text); }
       p.x = channel(g.dist).c;
       for (const e of g.ents) if (e.wy > g.checkpoint) { e.dead = false; e.hp = e.hp0; e.x = e.x0; e.vx = e.vx0; e.armed = false; }
     }
-    function destroy(e) {
+    function destroy(e, quiet) {
       e.dead = true;
       const col = C[e.kind] || '#fff', y = sy(e.wy);
       parts.burst(e.x, y, col, 22, 560, { life: 0.6, size: 5 });
       parts.burst(e.x, y, '#ffffff', 8, 320, { life: 0.35, size: 3 });
       parts.ring(e.x, y, col, 90, 0.4, 6);
       addScore(e.pts, e.x, y - 40, col);
-      sfx.boom((e.x / W) * 1.4 - 0.7); fx.shake(e.kind === 'fuel' ? 0.2 : 0.12); AG.input.rumble(0.2, 0.45, 70);
+      if (!quiet) { sfx.boom((e.x / W) * 1.4 - 0.7); fx.shake(e.kind === 'fuel' ? 0.2 : 0.12); AG.input.rumble(0.2, 0.45, 70); }
+      // skiffs always carry a capsule; a raider or a shore gun sometimes leaves one, but never straight after another
+      if (e.kind === 'skiff' || (g.dropCool <= 0 && ((e.kind === 'jetE' && chance(0.4)) || (e.kind === 'turret' && chance(0.3))))) {
+        const ch = chan(e.wy);
+        dropCapsule(clamp(e.x, ch.c - ch.h + 80, ch.c + ch.h - 80), e.wy);
+      }
     }
+    /* the surge charge: one ring that takes everything hostile off the screen and cracks a floodgate */
+    function surge() {
+      const col = POWERS.surge.color;
+      p.surge--; g.surgeCool = 0.7; tally('surged');
+      let n = 0;
+      for (const e of g.ents) {
+        if (e.dead || e.kind === 'fuel') continue;
+        const y = sy(e.wy);
+        if (y < -120 || y > H + 60 || e.x < -80 || e.x > W + 80) continue;
+        destroy(e, true); n++;
+      }
+      for (const o of g.orbs) parts.burst(o.x, o.y, C.turret, 8, 280, { life: 0.3, size: 3 });
+      g.orbs.length = 0;
+      for (const gt of g.gates) {
+        const y = sy(gt.wy);
+        if (gt.dead || y < -60 || y > PY) continue;
+        gt.hp -= 2; gt.flash = 1;
+        if (gt.hp <= 0) breakGate(gt);
+      }
+      parts.ring(p.x, PY, col, 1300, 0.75, 18); parts.ring(p.x, PY, '#ffffff', 900, 0.55, 8); parts.ring(p.x, PY, col, 420, 0.4, 10);
+      parts.burst(p.x, PY, col, 40, 1100, { life: 0.7, size: 6 });
+      if (n >= 3) pops.add(p.x, PY - 130, 'CLEAN RIVER x' + n, col, 40);
+      sfx.bigBoom(); sfx.dash(); fx.shake(0.55); fx.flash(col, 0.3); AG.input.rumble(0.9, 0.9, 420);
+    }
+
+    function fireShot(dx, vx, kind) { g.shots.push({ x: p.x + dx, wy: g.dist + 44, vx, kind, dead: false }); }
 
     function update(dt, ctl) {
       g.time += dt; g.phaseT += dt;
       parts.update(dt); pops.update(dt); banner.update(dt);
+      g.call.t += dt; g.pickFx = Math.max(0, g.pickFx - dt * 2.2); g.surgeCool -= dt; g.dropCool -= dt;
+      p.shieldFx = Math.max(0, p.shieldFx - dt * 2.5);
 
       /* ---- player ---- */
       if (p.alive) {
@@ -2992,20 +3585,30 @@ button.hint:hover { color: var(--text); }
         const cp = Math.floor(g.dist / CP) * CP;
         if (cp > g.checkpoint) { g.checkpoint = cp; pops.add(p.x, PY - 96, 'CHECKPOINT', C.gate, 30); sfx.tick(1500); sfx.tick(2000); }
 
-        if (ctl.fire && p.cool <= 0 && g.shots.length < 3 && g.phase !== 'gameover') {
-          p.cool = 0.15;
-          g.shots.push({ x: p.x, wy: g.dist + 44 });
+        // timed capsules run down
+        if (p.gunT > 0) { p.gunT = runDown(p.gunT, dt); if (p.gunT <= 0) { p.gunT = 0; expire(p.gun); p.gun = ''; } }
+        if (p.rapid > 0) { p.rapid = runDown(p.rapid, dt); if (p.rapid <= 0) { p.rapid = 0; expire('rapid'); } }
+        if (p.lean > 0) { p.lean = runDown(p.lean, dt); if (p.lean <= 0) { p.lean = 0; expire('lean'); } }
+
+        const per = p.gun === 'twin' ? 2 : p.gun === 'fan' ? 3 : 1, volleys = p.rapid > 0 ? 5 : 3;
+        if (ctl.fire && p.cool <= 0 && g.shots.length < volleys * per && g.phase !== 'gameover') {
+          p.cool = p.rapid > 0 ? 0.08 : 0.15;
+          if (p.gun === 'twin') { fireShot(-21, 0, 'twin'); fireShot(21, 0, 'twin'); }
+          else if (p.gun === 'fan') { fireShot(0, 0, 'fan'); fireShot(-12, -300, 'fan'); fireShot(12, 300, 'fan'); }
+          else fireShot(0, 0, '');
           sfx.shoot((p.x / W) * 1.2 - 0.6);
         }
+        if (ctl.altHit && p.surge > 0 && g.surgeCool <= 0 && g.phase !== 'gameover') surge();
         // fuel
-        p.fuel -= dt / (28 - Math.min(g.sector, 7));
+        p.fuel -= dt / (28 - Math.min(g.sector, 7)) * (p.lean > 0 ? 0.5 : 1);
         p.refuel = false;
         if (p.fuel < 0.22) { g.alarmT -= dt; if (g.alarmT <= 0) { g.alarmT = 0.3 + p.fuel * 2.5; sfx.alarm(); AG.input.rumble(0.45, 0.2, 110); } }
-        if (p.fuel <= 0) { p.fuel = 0; p.inv = 0; crash('Out of fuel'); }
+        if (p.fuel <= 0) { p.fuel = 0; p.inv = 0; crash('Out of fuel', true); }
         // banks and islands
         if (p.alive && onLand(p.x, g.dist, 26)) crash('Hit the bank');
         // wake
-        if (chance(dt * 60)) parts.add({ x: p.x + rand(-10, 10), y: PY + 44, vx: rand(-40, 40), vy: g.speed * 0.9, color: g.speed > 780 ? '#ffb347' : C.jet, life: 0.35, size: 4, kind: 'dot', drag: 1 });
+        if (chance(dt * 60)) parts.add({ x: p.x + rand(-10, 10), y: PY + 44, vx: rand(-40, 40), vy: g.speed * 0.9, color: p.lean > 0 ? POWERS.lean.color : g.speed > 780 ? '#ffb347' : C.jet, life: 0.35, size: 4, kind: 'dot', drag: 1 });
+        if (p.rapid > 0 && chance(dt * 40)) parts.add({ x: p.x + (chance(0.5) ? 15 : -15), y: PY + 34, vx: rand(-20, 20), vy: g.speed * 0.7 + 160, color: POWERS.rapid.color, life: 0.25, size: 3, kind: 'spark', drag: 1 });
       } else if (g.phase !== 'gameover') {
         p.respawn -= dt;
         if (p.respawn <= 0) respawn();
@@ -3018,8 +3621,8 @@ button.hint:hover { color: var(--text); }
       for (const e of g.ents) {
         if (e.dead || e.wy > view + 400 || e.wy < g.dist - 400) continue;
         e.t += dt;
-        const ch = channel(e.wy);
-        if (e.kind === 'barge' || e.kind === 'rotor') {
+        const ch = chan(e.wy);
+        if (e.kind === 'barge' || e.kind === 'rotor' || e.kind === 'skiff') {
           e.x += e.vx * dt;
           if (e.x > ch.c + ch.h - e.hw - 14) { e.x = ch.c + ch.h - e.hw - 14; e.vx = -Math.abs(e.vx); }
           if (e.x < ch.c - ch.h + e.hw + 14) { e.x = ch.c - ch.h + e.hw + 14; e.vx = Math.abs(e.vx); }
@@ -3032,7 +3635,7 @@ button.hint:hover { color: var(--text); }
           if (p.alive && e.cool <= 0 && y > 60 && y < PY - 160) {
             e.cool = Math.max(1.1, 2.1 - g.sector * 0.1);
             const dx = p.x - e.x, dy = PY - y, d = Math.hypot(dx, dy) || 1, v = 430 + g.sector * 12;
-            g.orbs.push({ x: e.x, y, vx: dx / d * v, vy: dy / d * v });
+            g.orbs.push({ x: e.x, y, vx: dx / d * v, vy: dy / d * v, dead: false });
             AG.audio.tone({ type: 'square', f: 300, f2: 140, dur: 0.14, vol: 0.1, pan: (e.x / W) * 1.6 - 0.8 });
           }
         }
@@ -3047,13 +3650,28 @@ button.hint:hover { color: var(--text); }
       }
       for (const gt of g.gates) {
         gt.flash = Math.max(0, gt.flash - dt * 5);
-        if (!gt.dead && p.alive && Math.abs(gt.wy - g.dist) < 40) { p.inv = 0; crash('Hit the floodgate'); }
+        if (!gt.dead && p.alive && Math.abs(gt.wy - g.dist) < 40) {
+          if (p.shield) { deflect(); breakGate(gt); }          // a deflector is strong enough to ram the gate, once
+          else { p.inv = 0; crash('Hit the floodgate', true); }
+        }
       }
+
+      /* ---- capsules: carried along by the current, a little slower than the jet, wandering from bank to bank ---- */
+      for (const k of g.caps) {
+        k.t += dt; k.wy += 240 * dt; k.x += k.vx * dt;
+        const ch = chan(k.wy), lo = ch.c - ch.h + 72, hi = ch.c + ch.h - 72;
+        if (k.x > hi) { k.x = hi; k.vx = -Math.abs(k.vx); } else if (k.x < lo) { k.x = lo; k.vx = Math.abs(k.vx); }
+        const iw = isleHalf(k.wy, ch.h);
+        if (iw && Math.abs(k.x - isleC) < iw + 62) { const d = k.x >= isleC ? 1 : -1; k.x = isleC + d * (iw + 62); k.vx = d * Math.abs(k.vx); }
+        if (sy(k.wy) > H + 90) k.dead = true;
+        else if (p.alive && Math.abs(k.x - p.x) < 64 && Math.abs(k.wy - g.dist) < 66) { k.dead = true; grant(k.type); }
+      }
+      sweep(g.caps);
 
       /* ---- shots ---- */
       for (const s of g.shots) {
         const prev = s.wy;
-        s.wy += (g.speed + 1750) * dt;
+        s.wy += (g.speed + 1750) * dt; s.x += s.vx * dt;
         const y = sy(s.wy);
         if (y < -60) { s.dead = true; continue; }
         for (const e of g.ents) {
@@ -3067,19 +3685,12 @@ button.hint:hover { color: var(--text); }
           if (gt.dead || gt.wy < prev - 20 || gt.wy > s.wy + 20) continue;
           s.dead = true; gt.hp--; gt.flash = 1;
           parts.burst(s.x, sy(gt.wy), C.gate, 10, 360, { life: 0.35, size: 4 });
-          if (gt.hp <= 0) {
-            gt.dead = true; g.checkpoint = gt.wy + 60;
-            const ch = channel(gt.wy), gy = sy(gt.wy);
-            for (let x = ch.c - ch.h; x <= ch.c + ch.h; x += 60) parts.burst(x, gy, C.gate, 10, 620, { life: 0.9, size: 5 });
-            parts.ring(ch.c, gy, C.gate, 420, 0.7, 12);
-            addScore(500, ch.c, gy - 50, C.gate);
-            banner.show('SECTOR ' + (gt.n + 1), 'Floodgate down \u00b7 checkpoint', C.gate, 2);
-            sfx.bigBoom(); sfx.clear(); fx.shake(0.5); fx.flash(C.gate, 0.2); AG.input.rumble(0.8, 0.8, 380);
-          } else { sfx.hit(0); AG.input.rumble(0.2, 0.3, 60); }
+          if (gt.hp <= 0) breakGate(gt);
+          else { sfx.hit(0); AG.input.rumble(0.2, 0.3, 60); }
           break;
         }
       }
-      g.shots = g.shots.filter(s => !s.dead);
+      sweep(g.shots);
 
       /* ---- turret orbs, in screen space so they scroll with the river ---- */
       for (const o of g.orbs) {
@@ -3087,7 +3698,7 @@ button.hint:hover { color: var(--text); }
         if (o.y > H + 60 || o.x < -60 || o.x > W + 60) o.dead = true;
         if (!o.dead && p.alive && Math.abs(o.x - p.x) < 34 && Math.abs(o.y - PY) < 40) { o.dead = true; crash('Shot down'); }
       }
-      g.orbs = g.orbs.filter(o => !o.dead);
+      sweep(g.orbs);
 
       // forget what is well behind the last checkpoint
       if (g.ents.length > 140) g.ents = g.ents.filter(e => e.wy > g.checkpoint - 300);
@@ -3102,15 +3713,66 @@ button.hint:hover { color: var(--text); }
       c.moveTo(0, -46); c.lineTo(11, -12); c.lineTo(44, 22); c.lineTo(44, 32); c.lineTo(14, 26); c.lineTo(18, 42); c.lineTo(0, 36);
       c.lineTo(-18, 42); c.lineTo(-14, 26); c.lineTo(-44, 32); c.lineTo(-44, 22); c.lineTo(-11, -12); c.closePath();
     }
+    function bankPath(c, right, off) {
+      c.beginPath();
+      for (let i = 0; i < rows.length; i++) { const r = rows[i], x = right ? r.r + off : r.l - off; if (i) c.lineTo(x, r.y); else c.moveTo(x, r.y); }
+    }
+    function drawCapsule(c, type, t) {
+      const pw = POWERS[type], bob = 1 + Math.sin(t * 5) * 0.06;
+      gfx.glow(c, 0, 0, 84 + Math.sin(t * 4) * 10, pw.color, 0.55);
+      c.save(); c.scale(bob, bob);
+      c.save(); c.rotate(t * 1.3); c.setLineDash(DASH); c.strokeStyle = pw.color; c.lineWidth = 3; c.globalAlpha *= 0.8;
+      c.beginPath(); c.arc(0, 0, 43, 0, TAU); c.stroke(); c.setLineDash(NODASH); c.restore();
+      hexPath(c, 32); c.fillStyle = 'rgba(5,8,26,0.9)'; c.fill();
+      gfx.neon(c, pw.color, 4, 0.22);
+      icon(c, type, '#ffffff');
+      c.restore();
+    }
+    /* one cell of the power strip: what is running and how long it has left */
+    function chip(c, x, y, type, left, total) {
+      const pw = POWERS[type], low = left < 3;
+      c.save();
+      if (low && Math.sin(g.time * 16) > 0.2) c.globalAlpha = 0.45;
+      c.beginPath(); c.roundRect(x, y, 200, 48, 10); c.fillStyle = 'rgba(4,7,22,0.72)'; c.fill();
+      c.strokeStyle = pw.color; c.lineWidth = 2; c.globalAlpha *= 0.7; c.stroke(); c.globalAlpha /= 0.7;
+      c.save(); c.translate(x + 25, y + 24); c.scale(0.78, 0.78); icon(c, type, pw.color); c.restore();
+      gfx.text(c, pw.name, x + 48, y + 17, 18, pw.color, 'left', 'ui', 700);
+      gfx.text(c, Math.ceil(left) + 's', x + 190, y + 17, 18, '#fff', 'right', 'ui', 700);
+      c.fillStyle = 'rgba(255,255,255,0.16)'; c.fillRect(x + 48, y + 31, 142, 6);
+      c.fillStyle = low ? '#ffffff' : pw.color; c.fillRect(x + 48, y + 31, 142 * clamp(left / total, 0, 1), 6);
+      c.restore();
+    }
+    /* a held capsule: the deflector, or the surge charges with the button that spends them */
+    function heldChip(c, x, y, type, label, key) {
+      const pw = POWERS[type];
+      c.save();
+      c.beginPath(); c.roundRect(x, y, 128, 48, 10); c.fillStyle = 'rgba(4,7,22,0.72)'; c.fill();
+      c.strokeStyle = pw.color; c.lineWidth = 2; c.globalAlpha = 0.7; c.stroke(); c.globalAlpha = 1;
+      c.save(); c.translate(x + 25, y + 24); c.scale(0.78, 0.78); icon(c, type, pw.color); c.restore();
+      gfx.text(c, label, x + 48, y + 25, 22, '#fff', 'left', 'ui', 700);
+      if (key) {
+        c.beginPath(); c.arc(x + 104, y + 24, 15, 0, TAU); c.fillStyle = pw.color; c.globalAlpha = 0.9 + 0.1 * Math.sin(g.time * 5); c.fill(); c.globalAlpha = 1;
+        gfx.text(c, key, x + 104, y + 25, 20, '#12061c', 'center', 'ui', 700);
+      }
+      c.restore();
+    }
+
     function draw(c) {
-      // water
+      // water: deep in the middle of the channel, paler where it shoals against the banks
       const wg = c.createLinearGradient(0, 0, 0, H);
       wg.addColorStop(0, C.water1); wg.addColorStop(1, C.water0);
       c.fillStyle = wg; c.fillRect(-60, -60, W + 120, H + 120);
 
       // sample the river edges down the screen
-      const rows = [];
-      for (let y = -80; y <= H + 80; y += 26) { const wy = g.dist + (PY - y); const ch = channel(wy); rows.push({ y, l: ch.c - ch.h, r: ch.c + ch.h }); }
+      for (let i = 0; i < rows.length; i++) { const r = rows[i], ch = chan(g.dist + (PY - r.y)); r.l = ch.c - ch.h; r.r = ch.c + ch.h; }
+
+      c.lineJoin = 'round'; c.lineCap = 'round';
+      for (let side = 0; side < 2; side++) {
+        bankPath(c, side === 1, 0);
+        c.strokeStyle = 'rgba(63,184,255,0.07)'; c.lineWidth = 150; c.stroke();
+        c.strokeStyle = 'rgba(90,210,255,0.09)'; c.lineWidth = 64; c.stroke();
+        c.strokeStyle = 'rgba(160,240,255,0.1)'; c.lineWidth = 22; c.stroke();
+      }
 
       // flow lines: short streaks pinned to the world, so they rush past with speed
       c.strokeStyle = C.flow; c.lineWidth = 3; c.lineCap = 'round';
@@ -3118,9 +3780,19 @@ button.hint:hover { color: var(--text); }
       for (let k = 0; k < 9; k++) for (let lane = -3; lane <= 3; lane++) {
         const row = base + k, wy = row * 170 + hash(row, lane) * 120, y = sy(wy);
         if (y < -60 || y > H + 60) continue;
-        const ch = channel(wy), x = ch.c + (lane / 3.6 + (hash(lane, row) - 0.5) * 0.2) * ch.h;
-        c.globalAlpha = 0.16 + hash(row * 3, lane) * 0.22;
+        const ch = chan(wy), x = ch.c + (lane / 3.6 + (hash(lane, row) - 0.5) * 0.2) * ch.h;
+        c.globalAlpha = 0.1 + hash(row * 3, lane) * 0.2;
         c.beginPath(); c.moveTo(x, y); c.lineTo(x, y + 50 + g.speed * 0.05); c.stroke();
+      }
+      // ripples: faint chevrons riding the current between the streaks
+      c.lineWidth = 2; c.strokeStyle = '#9fe6ff';
+      const rb = Math.floor((g.dist - 200) / 230);
+      for (let k = 0; k < 7; k++) for (let lane = -2; lane <= 2; lane++) {
+        const row = rb + k, wy = row * 230 + hash(row + 11, lane) * 180, y = sy(wy);
+        if (y < -40 || y > H + 40) continue;
+        const ch = chan(wy), x = ch.c + (lane / 2.6 + (hash(lane + 5, row) - 0.5) * 0.3) * ch.h, w = 16 + hash(row, lane + 3) * 18;
+        c.globalAlpha = 0.05 + 0.06 * (0.5 + 0.5 * Math.sin(g.time * 2 + row + lane));
+        c.beginPath(); c.moveTo(x - w, y - 5); c.quadraticCurveTo(x, y + 7, x + w, y - 5); c.stroke();
       }
       c.globalAlpha = 1;
 
@@ -3128,25 +3800,37 @@ button.hint:hover { color: var(--text); }
       const land = c.createLinearGradient(0, 0, W, 0);
       land.addColorStop(0, C.land1); land.addColorStop(0.5, C.land0); land.addColorStop(1, C.land1);
       c.fillStyle = land;
-      c.beginPath(); c.moveTo(-80, rows[0].y); for (const r of rows) c.lineTo(r.l, r.y); c.lineTo(-80, rows[rows.length - 1].y); c.closePath(); c.fill();
-      c.beginPath(); c.moveTo(W + 80, rows[0].y); for (const r of rows) c.lineTo(r.r, r.y); c.lineTo(W + 80, rows[rows.length - 1].y); c.closePath(); c.fill();
+      const r0 = rows[0], r1 = rows[rows.length - 1];
+      c.beginPath(); c.moveTo(-80, r0.y); for (let i = 0; i < rows.length; i++) c.lineTo(rows[i].l, rows[i].y); c.lineTo(-80, r1.y); c.closePath(); c.fill();
+      c.beginPath(); c.moveTo(W + 80, r0.y); for (let i = 0; i < rows.length; i++) c.lineTo(rows[i].r, rows[i].y); c.lineTo(W + 80, r1.y); c.closePath(); c.fill();
+      // the canyon steps up away from the water: a lit rim, then fainter terraces
+      for (let side = 0; side < 2; side++) {
+        bankPath(c, side === 1, 20); c.strokeStyle = 'rgba(150,52,170,0.2)'; c.lineWidth = 38; c.stroke();
+        bankPath(c, side === 1, 62); c.strokeStyle = 'rgba(255,79,160,0.16)'; c.lineWidth = 2; c.stroke();
+        bankPath(c, side === 1, 128); c.strokeStyle = 'rgba(255,79,160,0.09)'; c.lineWidth = 2; c.stroke();
+        bankPath(c, side === 1, 220); c.strokeStyle = 'rgba(183,139,255,0.06)'; c.lineWidth = 2; c.stroke();
+      }
       // islands, each its own closed shape
       for (const s of g.isles) {
         const y0 = sy(s.y0), y1 = sy(s.y1);
         if (y1 > H + 80 || y0 < -80) continue;
-        const ws = [];
-        for (let i = 0; i <= 20; i++) { const a = isleAt(lerp(s.y0, s.y1, clamp(i / 20, 0.001, 0.999))); ws.push(a ? a.w : 0); }
+        for (let i = 0; i <= 20; i++) { const wy = lerp(s.y0, s.y1, clamp(i / 20, 0.001, 0.999)); isleW[i] = isleHalf(wy, chan(wy).h); }
         c.beginPath();
-        for (let i = 0; i <= 20; i++) c.lineTo(s.cx - ws[i], lerp(y0, y1, i / 20));
-        for (let i = 20; i >= 0; i--) c.lineTo(s.cx + ws[i], lerp(y0, y1, i / 20));
-        c.closePath(); c.fillStyle = C.land0; c.fill();
+        for (let i = 0; i <= 20; i++) c.lineTo(s.cx - isleW[i], lerp(y0, y1, i / 20));
+        for (let i = 20; i >= 0; i--) c.lineTo(s.cx + isleW[i], lerp(y0, y1, i / 20));
+        c.closePath();
+        c.strokeStyle = 'rgba(120,225,255,0.1)'; c.lineWidth = 40; c.stroke();
+        c.fillStyle = C.land0; c.fill();
         gfx.neon(c, C.bank, 4, 0);
+        // a smaller terrace inside it
+        c.beginPath();
+        for (let i = 2; i <= 18; i++) c.lineTo(s.cx - isleW[i] * 0.55, lerp(y0, y1, i / 20));
+        for (let i = 18; i >= 2; i--) c.lineTo(s.cx + isleW[i] * 0.55, lerp(y0, y1, i / 20));
+        c.closePath(); c.strokeStyle = 'rgba(255,79,160,0.16)'; c.lineWidth = 2; c.stroke();
       }
       // shoreline glow
-      c.beginPath(); rows.forEach((r, i) => (i ? c.lineTo(r.l, r.y) : c.moveTo(r.l, r.y)));
-      gfx.neon(c, C.bank, 5, 0);
-      c.beginPath(); rows.forEach((r, i) => (i ? c.lineTo(r.r, r.y) : c.moveTo(r.r, r.y)));
-      gfx.neon(c, C.bank, 5, 0);
+      bankPath(c, false, 0); gfx.neon(c, C.bank, 5, 0);
+      bankPath(c, true, 0); gfx.neon(c, C.bank, 5, 0);
 
       // pines and lights on the banks, placed by hash so they never need storing
       const seg0 = Math.floor((g.dist - 300) / 130);
@@ -3155,39 +3839,48 @@ button.hint:hover { color: var(--text); }
         for (let j = 0; j < 4; j++) {
           const wy = row * 130 + hash(row, j + 9) * 110, y = sy(wy);
           if (y < -70 || y > H + 70) continue;
-          const ch = channel(wy), sideR = j % 2 === 0, off = 46 + hash(row + 5, j) * 420;
+          const ch = chan(wy), sideR = j % 2 === 0, off = 46 + hash(row + 5, j) * 420;
           const x = sideR ? ch.c + ch.h + off : ch.c - ch.h - off;
           if (x < -30 || x > W + 30) continue;
           const s = 16 + hash(j, row) * 16;
           if (hash(row, j + 40) < 0.7) {
-            c.beginPath(); c.moveTo(x, y - s * 1.5); c.lineTo(x + s, y + s * 0.6); c.lineTo(x - s, y + s * 0.6); c.closePath();
-            c.fillStyle = 'rgba(47,224,176,0.16)'; c.fill(); c.strokeStyle = 'rgba(47,224,176,0.75)'; c.lineWidth = 2.5; c.stroke();
-          } else { c.fillStyle = 'rgba(255,224,102,0.8)'; c.fillRect(x - 3, y - 3, 6, 6); }
+            // a fir in two tiers, with its shadow thrown down-river
+            c.fillStyle = 'rgba(0,0,0,0.3)'; c.beginPath(); c.ellipse(x + s * 0.5, y + s * 0.75, s * 0.95, s * 0.36, 0, 0, TAU); c.fill();
+            c.beginPath(); c.moveTo(x, y - s * 0.5); c.lineTo(x + s, y + s * 0.6); c.lineTo(x - s, y + s * 0.6); c.closePath();
+            c.fillStyle = 'rgba(14,80,74,0.85)'; c.fill(); c.strokeStyle = 'rgba(47,224,176,0.45)'; c.lineWidth = 2; c.stroke();
+            c.beginPath(); c.moveTo(x, y - s * 1.5); c.lineTo(x + s * 0.68, y - s * 0.12); c.lineTo(x - s * 0.68, y - s * 0.12); c.closePath();
+            c.fillStyle = 'rgba(22,112,98,0.9)'; c.fill(); c.strokeStyle = 'rgba(47,224,176,0.8)'; c.lineWidth = 2; c.stroke();
+          } else {
+            gfx.glow(c, x, y, 26, '#ffd27a', 0.5 + 0.2 * Math.sin(g.time * 3 + row + j));
+            c.fillStyle = 'rgba(255,236,170,0.95)'; c.fillRect(x - 3, y - 3, 6, 6);
+          }
         }
       }
 
       // checkpoint lines
-      c.strokeStyle = C.gate; c.lineWidth = 4; c.setLineDash([26, 22]);
+      c.strokeStyle = C.gate; c.lineWidth = 4; c.setLineDash(CPDASH);
       for (let wy = Math.ceil((g.dist - 200) / CP) * CP; wy < g.dist + PY + 100; wy += CP) {
         if (wy <= 0 || wy % (SEG * PER) === 0) continue;
-        const ch = channel(wy), y = sy(wy);
+        const ch = chan(wy), y = sy(wy);
         c.globalAlpha = wy <= g.checkpoint ? 0.2 : 0.6;
         c.beginPath(); c.moveTo(ch.c - ch.h, y); c.lineTo(ch.c + ch.h, y); c.stroke();
       }
-      c.setLineDash([]); c.globalAlpha = 1;
+      c.setLineDash(NODASH); c.globalAlpha = 1;
 
       // floodgates
       for (const gt of g.gates) {
         const y = sy(gt.wy);
         if (gt.dead || y < -80 || y > H + 80) continue;
-        const ch = channel(gt.wy), l = ch.c - ch.h, r = ch.c + ch.h;
+        const ch = chan(gt.wy), l = ch.c - ch.h, r = ch.c + ch.h;
+        gfx.glow(c, l, y, 120, C.gate, 0.3); gfx.glow(c, r, y, 120, C.gate, 0.3);
         for (let i = 0; i < gt.hp; i++) {
           const yy = y - 21 + i * 14;
           c.globalAlpha = 0.7 + 0.3 * Math.sin(g.time * 20 + i);
           c.strokeStyle = gt.flash > 0.5 ? '#fff' : C.gate; c.lineWidth = 6; c.beginPath(); c.moveTo(l, yy); c.lineTo(r, yy); c.stroke();
         }
         c.globalAlpha = 1;
-        for (const x of [l, r]) { c.beginPath(); c.rect(x - 22, y - 44, 44, 88); gfx.neon(c, C.gate, 4, 0.35); }
+        c.beginPath(); c.rect(l - 22, y - 44, 44, 88); gfx.neon(c, C.gate, 4, 0.35);
+        c.beginPath(); c.rect(r - 22, y - 44, 44, 88); gfx.neon(c, C.gate, 4, 0.35);
       }
 
       // entities
@@ -3198,64 +3891,167 @@ button.hint:hover { color: var(--text); }
         if (e.kind === 'fuel') {
           const pulse = 0.5 + 0.5 * Math.sin(g.time * 5 + e.t);
           gfx.glow(c, 0, 0, 90 + pulse * 20, C.fuel, 0.3);
-          c.beginPath(); c.roundRect(-40, -64, 80, 128, 14); gfx.neon(c, C.fuel, 4, 0.2);
+          c.beginPath(); c.roundRect(-40, -64, 80, 128, 14); c.fillStyle = 'rgba(8,18,10,0.55)'; c.fill(); gfx.neon(c, C.fuel, 4, 0.2);
           c.fillStyle = C.fuel; for (let i = -2; i <= 2; i++) if (i) c.fillRect(-26, i * 24 - 3, 52, 6);
           gfx.text(c, 'FUEL', 0, 1, 26, '#fff', 'center', 'ui', 700);
         } else if (e.kind === 'barge') {
+          // a bow wave on the water, then the hull
+          c.strokeStyle = 'rgba(170,235,255,0.22)'; c.lineWidth = 3; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(-76, 26); c.quadraticCurveTo(0, 52 + Math.sin(e.t * 3) * 4, 76, 26); c.stroke();
+          gfx.glow(c, 0, 0, 80, C.barge, 0.18);
           c.beginPath(); c.moveTo(-64, 0); c.lineTo(-44, -28); c.lineTo(44, -28); c.lineTo(64, 0); c.lineTo(44, 28); c.lineTo(-44, 28); c.closePath();
+          c.fillStyle = 'rgba(30,14,6,0.6)'; c.fill();
           c.rect(-24, -12, 48, 24);
           gfx.neon(c, C.barge, 4, 0.22);
         } else if (e.kind === 'rotor') {
+          c.fillStyle = 'rgba(0,0,0,0.28)'; c.beginPath(); c.ellipse(16, 24, 30, 16, 0, 0, TAU); c.fill();
+          gfx.glow(c, 0, 0, 70, C.rotor, 0.2);
           c.beginPath(); c.arc(0, 0, 22, 0, TAU); c.moveTo(0, 22); c.lineTo(0, 46);
           gfx.neon(c, C.rotor, 4, 0.25);
+          c.globalAlpha = 0.1; c.fillStyle = '#fff'; c.beginPath(); c.arc(0, 0, 42, 0, TAU); c.fill();
           c.rotate(e.t * 22); c.strokeStyle = '#fff'; c.lineWidth = 3; c.globalAlpha = 0.8;
           c.beginPath(); c.moveTo(-42, 0); c.lineTo(42, 0); c.moveTo(0, -42); c.lineTo(0, 42); c.stroke();
         } else if (e.kind === 'jetE') {
           c.scale(e.vx > 0 ? 1 : -1, 1);
+          c.fillStyle = 'rgba(0,0,0,0.28)'; c.beginPath(); c.ellipse(10, 26, 54, 14, 0, 0, TAU); c.fill();
+          gfx.glow(c, -50, 0, 50, '#ff9b4a', 0.6);
           c.beginPath(); c.moveTo(60, 0); c.lineTo(10, -12); c.lineTo(-30, -30); c.lineTo(-40, -30); c.lineTo(-30, -6); c.lineTo(-56, 0); c.lineTo(-30, 6); c.lineTo(-40, 30); c.lineTo(-30, 30); c.lineTo(10, 12); c.closePath();
           gfx.neon(c, C.jetE, 4, 0.25);
         } else if (e.kind === 'turret') {
+          gfx.glow(c, 0, 0, 76, C.turret, e.cool < 0.35 ? 0.5 : 0.2);
           c.beginPath(); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + Math.PI / 8; if (i) c.lineTo(Math.cos(a) * 36, Math.sin(a) * 36); else c.moveTo(Math.cos(a) * 36, Math.sin(a) * 36); } c.closePath();
+          c.fillStyle = 'rgba(14,8,30,0.7)'; c.fill();
           gfx.neon(c, C.turret, 4, 0.3);
           c.rotate(Math.atan2(PY - y, p.x - e.x));
           c.fillStyle = e.cool < 0.35 ? '#fff' : C.turret; c.fillRect(0, -6, 50, 12);
+        } else if (e.kind === 'skiff') {
+          // the supply skiff: a pale gold hull with its cargo pod blinking amidships and a beacon ring turning round it
+          const d = e.vx < 0 ? -1 : 1, blink = 0.5 + 0.5 * Math.sin(e.t * 9);
+          gfx.glow(c, 0, 0, 96, C.skiff, 0.26 + blink * 0.14);
+          c.save(); c.rotate(-e.t * 1.6); c.setLineDash(DASH); c.strokeStyle = C.skiff; c.lineWidth = 3; c.globalAlpha = 0.75;
+          c.beginPath(); c.arc(0, 0, 62, 0, TAU); c.stroke(); c.setLineDash(NODASH); c.restore();
+          c.strokeStyle = 'rgba(170,235,255,0.22)'; c.lineWidth = 3; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(-d * 66, -22); c.lineTo(-d * 46, 0); c.lineTo(-d * 66, 22); c.stroke();
+          c.scale(d, 1);
+          c.beginPath(); c.moveTo(52, 0); c.quadraticCurveTo(26, -26, -30, -22); c.lineTo(-44, -10); c.lineTo(-44, 10); c.lineTo(-30, 22); c.quadraticCurveTo(26, 26, 52, 0); c.closePath();
+          c.fillStyle = 'rgba(34,26,8,0.7)'; c.fill();
+          gfx.neon(c, C.skiff, 4, 0.2);
+          hexPath(c, 13); c.fillStyle = blink > 0.5 ? '#ffffff' : C.skiff; c.fill();
         }
         c.restore();
       }
 
+      // capsules
+      for (const k of g.caps) {
+        const y = sy(k.wy);
+        if (y < -90 || y > H + 90) continue;
+        c.save(); c.translate(k.x, y + Math.sin(k.t * 3) * 5); drawCapsule(c, k.type, k.t); c.restore();
+      }
+
       // orbs and shots
       for (const o of g.orbs) { gfx.glow(c, o.x, o.y, 40, C.turret, 0.9); c.fillStyle = '#fff'; c.beginPath(); c.arc(o.x, o.y, 9, 0, TAU); c.fill(); }
-      for (const s of g.shots) { const y = sy(s.wy); gfx.glow(c, s.x, y, 34, C.jet, 0.8); c.fillStyle = '#fff'; c.fillRect(s.x - 3, y - 22, 6, 44); }
+      for (const s of g.shots) {
+        const y = sy(s.wy);
+        gfx.glow(c, s.x, y, 34, s.kind ? POWERS[s.kind].color : C.jet, 0.8);
+        c.fillStyle = '#fff';
+        if (s.vx) { c.save(); c.translate(s.x, y); c.rotate(Math.atan2(s.vx, g.speed + 1750)); c.fillRect(-3, -22, 6, 44); c.restore(); }
+        else c.fillRect(s.x - 3, y - 22, 6, 44);
+      }
 
       // the jet
       if (p.alive && (p.inv <= 0 || Math.sin(g.time * 30) > -0.3)) {
         const bank = clamp(p.vx / 780, -1, 1);
+        // its shadow on the water, a little down-river: the jet is flying, not floating
+        c.save(); c.translate(p.x + 20 + bank * 8, PY + 34); c.scale(0.78 - Math.abs(bank) * 0.16, 0.78); c.globalAlpha = 0.3;
+        jetPath(c); c.fillStyle = '#000'; c.fill(); c.restore();
+        if (g.pickFx > 0) gfx.glow(c, p.x, PY, 120 + (1 - g.pickFx) * 150, g.pickCol, g.pickFx * 0.8);
         c.save(); c.translate(p.x, PY); c.rotate(bank * 0.1); c.scale(1 - Math.abs(bank) * 0.22, 1);
-        const fl = 14 + (g.speed - 290) * 0.07 + rand(10);
-        c.globalCompositeOperation = 'lighter'; c.fillStyle = g.speed > 780 ? '#ffd27a' : '#ff9b4a';
+        const hot = p.rapid > 0, fl = 14 + (g.speed - 290) * 0.07 + rand(10) + (hot ? 12 : 0);
+        c.globalCompositeOperation = 'lighter';
+        c.fillStyle = p.lean > 0 ? POWERS.lean.color : g.speed > 780 ? '#ffd27a' : '#ff9b4a';
         c.beginPath(); c.moveTo(-10, 36); c.lineTo(0, 38 + fl); c.lineTo(10, 36); c.fill();
+        c.fillStyle = '#fff'; c.globalAlpha = 0.7;
+        c.beginPath(); c.moveTo(-5, 36); c.lineTo(0, 38 + fl * 0.5); c.lineTo(5, 36); c.fill();
+        c.globalAlpha = 1;
+        if (hot) {            // overdrive: the wing vents light up
+          c.fillStyle = POWERS.rapid.color;
+          c.beginPath(); c.moveTo(-19, 28); c.lineTo(-15, 30 + fl * 0.6); c.lineTo(-11, 28); c.fill();
+          c.beginPath(); c.moveTo(19, 28); c.lineTo(15, 30 + fl * 0.6); c.lineTo(11, 28); c.fill();
+        }
         c.globalCompositeOperation = 'source-over';
-        jetPath(c); gfx.neon(c, C.jet, 4, 0.22);
+        jetPath(c); c.fillStyle = 'rgba(6,22,40,0.55)'; c.fill();
+        gfx.neon(c, C.jet, 4, 0.22);
         c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, -30); c.lineTo(6, -8); c.lineTo(-6, -8); c.fill();
+        if (p.gun === 'twin') {                 // a barrel on each wing
+          c.fillStyle = POWERS.twin.color; c.fillRect(-25, -14, 8, 34); c.fillRect(17, -14, 8, 34);
+          c.fillStyle = '#fff'; c.fillRect(-24, -22, 6, 10); c.fillRect(18, -22, 6, 10);
+        } else if (p.gun === 'fan') {           // three prongs at the nose
+          c.strokeStyle = POWERS.fan.color; c.lineWidth = 5; c.lineCap = 'round';
+          c.beginPath(); c.moveTo(-6, -34); c.lineTo(-19, -54); c.moveTo(6, -34); c.lineTo(19, -54); c.moveTo(0, -44); c.lineTo(0, -62); c.stroke();
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(-19, -54, 3.5, 0, TAU); c.arc(19, -54, 3.5, 0, TAU); c.arc(0, -62, 3.5, 0, TAU); c.fill();
+        }
         c.restore();
         gfx.glow(c, p.x, PY, 100, p.refuel ? C.fuel : C.jet, p.refuel ? 0.5 : 0.22);
+        if (p.gun) gfx.glow(c, p.x, PY - 30, 56, POWERS[p.gun].color, 0.4);
+        if (p.shield) {
+          const col = POWERS.shield.color, r = 74 + Math.sin(g.time * 6) * 3 + p.shieldFx * 26;
+          gfx.glow(c, p.x, PY, r * 1.5, col, 0.22);
+          c.save(); c.translate(p.x, PY);
+          c.globalAlpha = 0.1; c.fillStyle = col; c.beginPath(); c.arc(0, 0, r, 0, TAU); c.fill();
+          c.globalAlpha = 0.85; c.strokeStyle = col; c.lineWidth = 4; c.stroke();
+          c.rotate(g.time * 2.2); c.strokeStyle = '#fff'; c.lineWidth = 3; c.globalAlpha = 0.8;
+          c.beginPath(); c.arc(0, 0, r, 0, 0.9); c.stroke(); c.beginPath(); c.arc(0, 0, r, Math.PI, Math.PI + 0.9); c.stroke();
+          c.restore();
+        }
+        for (let i = 0; i < p.surge; i++) {       // surge charges ride in orbit until they are spent
+          const a = g.time * 2.6 + i * Math.PI, x = p.x + Math.cos(a) * 64, y = PY + 4 + Math.sin(a) * 26;
+          gfx.glow(c, x, y, 30, POWERS.surge.color, 0.8);
+          c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 5, 0, TAU); c.fill();
+        }
       }
 
       parts.draw(c); pops.draw(c);
       if (AG.demo) return;
+
+      // soft shade behind the read-outs, top and bottom
+      const top = c.createLinearGradient(0, 0, 0, 150);
+      top.addColorStop(0, 'rgba(3,2,14,0.6)'); top.addColorStop(1, 'rgba(3,2,14,0)');
+      c.fillStyle = top; c.fillRect(-60, -60, W + 120, 210);
+      const bot = c.createLinearGradient(0, H - 140, 0, H);
+      bot.addColorStop(0, 'rgba(3,2,14,0)'); bot.addColorStop(1, 'rgba(3,2,14,0.72)');
+      c.fillStyle = bot; c.fillRect(-60, H - 140, W + 120, 200);
 
       AG.hud(c, {
         score: g.score, best: AG.scores.get('torrent'), lives: g.lives, label: 'SECTOR ' + g.sector, accent: C.jet,
         mult: g.speed > 780 ? 2 : 1,
         lifeIcon(k) { k.scale(0.36, 0.36); jetPath(k); k.fillStyle = C.jet; k.fill(); }
       });
-      AG.gauge(c, 700, H - 62, 520, 22, p.fuel, p.refuel ? '#ffffff' : C.fuel, 'FUEL', p.fuel < 0.22 && p.alive);
+      AG.gauge(c, 780, H - 62, 440, 22, p.fuel, p.refuel ? '#ffffff' : p.lean > 0 ? POWERS.lean.color : C.fuel, 'FUEL', p.fuel < 0.22 && p.alive);
       gfx.text(c, Math.round(g.speed * 0.9) + ' KT', 1250, H - 50, 28, g.speed > 780 ? C.gate : '#fff', 'left', 'ui', 700);
-      if (g.speed > 780) gfx.text(c, 'BOOST x2', 1400, H - 50, 28, C.gate, 'left', 'ui', 700);
+      if (g.speed > 780) gfx.text(c, 'BOOST x2', 1380, H - 50, 28, C.gate, 'left', 'ui', 700);
+
+      // the power strip: timed capsules on the left with their clocks, held ones on the right
+      let px = 64;
+      if (p.gun) { chip(c, px, H - 76, p.gun, p.gunT, POWERS[p.gun].time); px += 208; }
+      if (p.rapid > 0) { chip(c, px, H - 76, 'rapid', p.rapid, POWERS.rapid.time); px += 208; }
+      if (p.lean > 0) { chip(c, px, H - 76, 'lean', p.lean, POWERS.lean.time); px += 208; }
+      let hx = W - 64 - 128;
+      if (p.surge > 0) { heldChip(c, hx, H - 76, 'surge', 'x' + p.surge, AG.settings.prompts === 'keys' ? 'X' : 'B'); hx -= 136; }
+      if (p.shield) heldChip(c, hx, H - 76, 'shield', 'READY', '');
+
+      // the callout that names a capsule as it is picked up
+      const q = g.call;
+      if (q.t < 1.9) {
+        const a = clamp(Math.min(q.t * 7, (1.9 - q.t) * 3), 0, 1), pop = 1 + Math.max(0, 0.14 - q.t) * 2.4;
+        c.globalAlpha = a * 0.3; gfx.text(c, q.name, W / 2, 158, 46 * pop, q.color, 'center', 'display');
+        c.globalAlpha = a; gfx.text(c, q.name, W / 2, 152, 46 * pop, '#fff', 'center', 'display');
+        gfx.text(c, q.sub, W / 2, 198, 26, q.color, 'center', 'ui', 700);
+        c.globalAlpha = 1;
+      }
       banner.draw(c);
     }
 
-    /* attract-mode pilot: follow the channel, refuel when low, shoot what is ahead */
+    /* attract-mode pilot: follow the channel, refuel when low, shoot what is ahead, fetch a capsule when the water to it is open */
     function ai(ctl) {
       ctl.mx = 0; ctl.my = 0; ctl.fire = false;
       if (!p.alive) return;
@@ -3263,7 +4059,7 @@ button.hint:hover { color: var(--text); }
       let tx = lerp(ch.c, far.c, 0.4), slow = ch.h < 250 || far.h < 230;
       const s = isleAt(look) || isleAt(g.dist + 520) || isleAt(g.dist + 120);
       if (s) { const side = p.x >= s.c ? 1 : -1; tx = s.c + side * (s.w + (ch.h - s.w) / 2); slow = true; }
-      let hold = false, targ = null, td = 1e9, dodge = 0;
+      let hold = false, targ = null, td = 1e9, dodge = 0, hostile = 0;
       for (const e of g.ents) {
         if (e.dead) continue;
         const ahead = e.wy - g.dist;
@@ -3273,23 +4069,39 @@ button.hint:hover { color: var(--text); }
           else if (Math.abs(e.x - p.x) < 60 && ahead > 0) hold = true;
           continue;
         }
+        if (ahead > 0 && ahead < 620) hostile++;
         // line up on the nearest thing we can shoot; swerve only if it gets close
         if (e.kind !== 'jetE' && ahead > 60 && ahead < td) { targ = e; td = ahead; }
         if (ahead < 250 && ahead > -50 && Math.abs(e.x - p.x) < e.hw + 100) { dodge = (p.x >= e.x ? 1 : -1) * (e.hw + 150); tx = e.x + dodge; slow = true; }
         if (e.kind === 'jetE' && e.armed && ahead < 620) slow = true;
       }
       if (targ && !dodge && td > 0) { tx = targ.x + (targ.vx || 0) * (td / 2300); if (td < 420) slow = true; }
-      for (const o of g.orbs) if (o.y < PY && PY - o.y < 300 && Math.abs(o.x - p.x) < 90) tx = p.x + (p.x >= o.x ? 160 : -160);
+      // a capsule is worth a detour if nothing needs dodging, the tank is not the worry, and it sits over open water
+      if (!dodge && td !== -1) for (const k of g.caps) {
+        const ahead = k.wy - g.dist;
+        if (ahead < -30 || ahead > 640 || onLand(k.x, k.wy, 66)) continue;
+        tx = k.x + k.vx * Math.min(0.5, ahead / Math.max(160, g.speed - 240) * 0.5);
+        if (ahead < 360) slow = true;
+        break;
+      }
+      for (const o of g.orbs) if (o.y < PY && PY - o.y < 300 && Math.abs(o.x - p.x) < 90) { tx = p.x + (p.x >= o.x ? 160 : -160); hostile += 2; }
       for (const gt of g.gates) if (!gt.dead && gt.wy - g.dist < 700 && gt.wy > g.dist) { slow = true; hold = false; }
       // stay off the banks, both where we are and where we are going
       const m = 84;
-      for (const d of [400, 260, 130, 0]) { const k = d === 260 ? ch : d === 0 ? here : channel(g.dist + d); tx = clamp(tx, k.c - k.h + m, k.c + k.h - m); }
+      for (let i = 0; i < 4; i++) { const k = i === 0 ? channel(g.dist + 400) : i === 1 ? ch : i === 2 ? channel(g.dist + 130) : here; tx = clamp(tx, k.c - k.h + m, k.c + k.h - m); }
       const near = isleAt(g.dist + 60) || isleAt(g.dist);
       if (near && Math.abs(tx - near.c) < near.w + m) tx = near.c + (p.x >= near.c ? 1 : -1) * (near.w + m);
       ctl.mx = clamp((tx - p.x) / 60, -1, 1);
       ctl.my = slow ? 0.7 : -0.25;
       ctl.fire = !hold;
+      // spend a surge charge when the river ahead is crowded
+      if (p.surge > 0 && hostile >= 3) { ctl.alt = true; ctl.altHit = true; }
     }
+
+    // for testing: hand the jet a capsule's effect, or float one down the river ahead
+    g.give = grant;
+    g.floatCapsule = (type, x, ahead) => { const wy = g.dist + (ahead || 400), ch = channel(wy); dropCapsule(x === undefined ? ch.c : x, wy, type); };
+    g.powers = POWERS;
 
     ensure(8);
     banner.show('TORRENT RUN', 'Sector 1', C.jet, 1.8);
@@ -3301,8 +4113,8 @@ button.hint:hover { color: var(--text); }
     genre: 'River-run shooter',
     tagline: 'Thread the canyon, break the floodgates and fly over the fuel pontoons. Faster flying doubles every score.',
     accent: '#ff7a3d', accent2: '#7dfcff',
-    controls: [['Steer', 'stick'], ['Throttle', 'stickY'], ['Fire', 'A']],
-    tips: 'Push up to boost: kills score double above 700 knots.',
+    controls: [['Steer', 'stick'], ['Throttle', 'stickY'], ['Fire', 'A'], ['Surge charge', 'B']],
+    tips: 'Push up to boost: kills score double above 700 knots. Sink a gold supply skiff and fly through the capsule it spills.',
     create
   });
 })();
