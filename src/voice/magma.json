@@ -1,0 +1,192 @@
+[
+  {
+    "id": "magma",
+    "who": "announcer",
+    "text": "Magma Lift. Fly deep and bring everyone home."
+  },
+  {
+    "id": "magma-c1",
+    "who": "dispatch",
+    "text": "Lifter Nine, this is Venn on the Lanternjaw. The mountain woke at shift change. Dig through the soft rock, tether the delvers, and bring them to the hoist."
+  },
+  {
+    "id": "magma-c2",
+    "who": "dispatch",
+    "text": "There's a cistern above that lava. Crack the soft rock under it and let the water do the work. Your tank drinks whenever you're wet."
+  },
+  {
+    "id": "magma-c3",
+    "who": "dispatch",
+    "text": "Slag is falling through the galleries. Watch your hull heat, and dive through the waterfall when it climbs."
+  },
+  {
+    "id": "magma-c4",
+    "who": "dispatch",
+    "text": "Shield cell is fitted. One burst carries you clean through a lava fall. Hurry, slag is rising under the east pit."
+  },
+  {
+    "id": "magma-c5",
+    "who": "dispatch",
+    "text": "Something big is nesting in the cauldron, and it's wearing the lava. Douse it until the shell sets, then cut it open."
+  },
+  {
+    "id": "magma-ferrow-1",
+    "who": "narrator",
+    "text": "Tam Ferrow, survey crew. I mapped these galleries, friend. Keep me on your radio and I'll see you through."
+  },
+  {
+    "id": "magma-z2",
+    "who": "dispatch",
+    "text": "The lower shafts cut into old ice. It's cold enough to crack your hull down there. Stay close to anything that glows."
+  },
+  {
+    "id": "magma-z2b",
+    "who": "narrator",
+    "text": "The Rime Vaults. We used to store coolant there. Careful with it. It freezes water solid, and it'll freeze you too."
+  },
+  {
+    "id": "magma-c6",
+    "who": "dispatch",
+    "text": "Cryo shots are loaded. They'll set lava hard from a distance. And there's molten rock stored above that ice wall, if you take my meaning."
+  },
+  {
+    "id": "magma-c7",
+    "who": "narrator",
+    "text": "That shaft is choked with ice, and the slag above is eating through it. Get the people out from underneath before it gives."
+  },
+  {
+    "id": "magma-c8",
+    "who": "dispatch",
+    "text": "Remote charges, fresh from stores. Throw one, then trigger it. Ice shatters, soft rock too. Hard rock just laughs at you."
+  },
+  {
+    "id": "magma-c9",
+    "who": "dispatch",
+    "text": "Long drop ahead. Coolant falls, lava falls, and crawlers going after our people. Don't let them reach anyone."
+  },
+  {
+    "id": "magma-c10",
+    "who": "narrator",
+    "text": "There's a cold heart hanging in the old pump hall. It grows its own armour. Melt it, break it, and don't stop moving."
+  },
+  {
+    "id": "magma-z3",
+    "who": "dispatch",
+    "text": "Lifter Nine, I'm reading machines below the ice. Running machines. Nobody told me there was a foundry down there."
+  },
+  {
+    "id": "magma-z3b",
+    "who": "narrator",
+    "text": "I can tell you. It's the Crucible Engine. It drinks the mountain's fire and never stops. I know, because I drew the plans."
+  },
+  {
+    "id": "magma-c11",
+    "who": "narrator",
+    "text": "That black tide is the engine's waste. It eats hulls. Your magnet will hold it off you, or carry it where you want."
+  },
+  {
+    "id": "magma-c12",
+    "who": "dispatch",
+    "text": "Firedamp in the roof pockets. One spark and it goes. Use that on the resin plugs, but not near our people."
+  },
+  {
+    "id": "magma-c13",
+    "who": "narrator",
+    "text": "The stamping hall. Count the hammers before you fly under them. The sluice switches still work. Shoot them."
+  },
+  {
+    "id": "magma-c14",
+    "who": "dispatch",
+    "text": "Those aren't delvers down there. They're stokers. The company ordered them to stay and feed the engine while the mountain burned."
+  },
+  {
+    "id": "magma-c14b",
+    "who": "dispatch",
+    "text": "I have orders to recall you and leave it running. I'm not reading those orders. Get them out."
+  },
+  {
+    "id": "magma-c15",
+    "who": "narrator",
+    "text": "There it is. Three vents and a governor. Flood the vents, then break the cores. Shut down my mistake, pilot."
+  },
+  {
+    "id": "magma-first",
+    "who": "dispatch",
+    "text": "That's one home. The hoist has them. Keep going."
+  },
+  {
+    "id": "magma-lost",
+    "who": "dispatch",
+    "text": "We lost one. Stay sharp. The rest still need you."
+  },
+  {
+    "id": "magma-heat",
+    "who": "announcer",
+    "text": "Hull heat critical. Find water."
+  },
+  {
+    "id": "magma-cold",
+    "who": "announcer",
+    "text": "Hull freezing. Find heat."
+  },
+  {
+    "id": "magma-exit",
+    "who": "dispatch",
+    "text": "Quota's met. The exit shaft is open, but there are still people down there if you can reach them."
+  },
+  {
+    "id": "magma-all",
+    "who": "dispatch",
+    "text": "That's everyone. Beautiful flying. Come on up."
+  },
+  {
+    "id": "magma-down",
+    "who": "announcer",
+    "text": "Lifter down. Launching spare from the hoist."
+  },
+  {
+    "id": "magma-boss1",
+    "who": "dispatch",
+    "text": "It's down. The galleries are cooling already. You've opened the way to the deep shafts."
+  },
+  {
+    "id": "magma-boss2",
+    "who": "narrator",
+    "text": "The cold heart's broken. Below here it's all iron and fire. I should have told you sooner what's waiting."
+  },
+  {
+    "id": "magma-quench",
+    "who": "dispatch",
+    "text": "Shell's set hard. Hit it now!"
+  },
+  {
+    "id": "magma-sluice",
+    "who": "narrator",
+    "text": "The header tank. Shoot the sluice switch and drown the whole deck."
+  },
+  {
+    "id": "magma-end1",
+    "who": "dispatch",
+    "text": "The engine's dead and the mountain is settling. Every channel on the Lanternjaw is cheering, Lifter Nine."
+  },
+  {
+    "id": "magma-end2",
+    "who": "narrator",
+    "text": "I built the thing that woke this mountain. You went down and put it back to sleep. Thank you, pilot."
+  },
+  {
+    "id": "magma-end3",
+    "who": "dispatch",
+    "text": "The company can find another dispatcher. Come home. I'll keep the hoist lit."
+  },
+  {
+    "id": "magma-fail",
+    "who": "dispatch",
+    "text": "Too many lost to make the count. Reset and fly it again."
+  },
+  {
+    "id": "magma-relic",
+    "who": "narrator",
+    "text": "A founder's relic. The first crews left those. Worth more than heartglass to the right people."
+  }
+]

@@ -1,0 +1,482 @@
+[
+  {
+    "id": "farstar",
+    "who": "announcer",
+    "text": "Farstar. Hold the last light against the Tithe."
+  },
+  {
+    "id": "fs-n-intro",
+    "who": "narrator",
+    "text": "The Halden Reach lies at the end of every chart, warmed by one pale sun the settlers call Farstar. For three generations nobody came. Then the Sable Tithe arrived, and said the Reach was in arrears."
+  },
+  {
+    "id": "fs-n-act2",
+    "who": "narrator",
+    "text": "The Tithe does not conquer. It collects. Yards, harvests, whole habitats, entered in a ledger and towed away. Act two. Collection."
+  },
+  {
+    "id": "fs-n-act3",
+    "who": "narrator",
+    "text": "Every account closes. The flagship Last Reckoning has crossed into the Reach, and its course ends at Farstar Light. Act three. Reckoning."
+  },
+  {
+    "id": "fs-n-end-victory",
+    "who": "narrator",
+    "text": "The Last Reckoning burned for a day and a night. The Tithe struck the Reach from its ledger and never spoke of it again. The lanterns are still lit. Paid in full."
+  },
+  {
+    "id": "fs-n-end-stalemate",
+    "who": "narrator",
+    "text": "The flagship limped home, and the Reach counted what it had left. Half the lanterns, half the yards, and a border that must be watched forever. They called it peace. It was only the long watch."
+  },
+  {
+    "id": "fs-n-end-exile",
+    "who": "narrator",
+    "text": "Farstar Light went dark, but the transports were already running. Somewhere past the charts a fleet of exiles carries the Reach with it, and one lantern flies at the head of the line."
+  },
+  {
+    "id": "fs-n-end-defeat",
+    "who": "narrator",
+    "text": "The Tithe entered the Reach as an asset, valued and seized. The beacon was dismantled for parts. Of Lantern Flight the ledger says only this: account closed."
+  },
+  {
+    "id": "fs-b-m1",
+    "who": "command",
+    "text": "Lantern Flight, this is Marshal Vasska. Unknown contacts are shadowing Candlewake. Launch, identify them, and if they shoot first, finish it."
+  },
+  {
+    "id": "fs-b-m2",
+    "who": "command",
+    "text": "Three ore haulers are running for the gate, and the Tithe wants them. Stay close. Their bombers will go for the haulers, not for you."
+  },
+  {
+    "id": "fs-b-m3a",
+    "who": "command",
+    "text": "The convoy made it, so now we look. Tithe listening relays are hidden in the Corsa wreck field. Scan all four, and watch for mines."
+  },
+  {
+    "id": "fs-b-m3b",
+    "who": "command",
+    "text": "We lost the convoy. The crews are adrift in escape pods and the tugs need time. Keep the Tithe off them until the last pod is aboard."
+  },
+  {
+    "id": "fs-b-m4",
+    "who": "command",
+    "text": "The cruiser Writ of Ash is blockading the gate. Break her shield emitters, then her engines, then the bridge. Leave her nothing to collect with."
+  },
+  {
+    "id": "fs-b-m5a",
+    "who": "command",
+    "text": "With the Writ gone, the Tithe is angry. Bomber wings are inbound on Tallow Yard, where our ships are built. Not one torpedo reaches that yard."
+  },
+  {
+    "id": "fs-b-m5b",
+    "who": "command",
+    "text": "The Writ still holds the gate, so Candlewake takes the long way, through the Shroud. Sensors are useless in there. Clear the mines ahead of us."
+  },
+  {
+    "id": "fs-b-m6a",
+    "who": "command",
+    "text": "The Tithe has sent an Auditor. Her name is Kraye, and she has never lost a wing. She is hunting you by name. Go and disappoint her."
+  },
+  {
+    "id": "fs-b-m6b",
+    "who": "command",
+    "text": "Brask colony is next on the ledger. Six transports are loading. You have until the bombardment starts to see them clear. Count them out."
+  },
+  {
+    "id": "fs-b-m7",
+    "who": "command",
+    "text": "The carrier Quiet Seizure launches everything that has hurt us. Cripple her hangars and her engines, and the Tithe loses its reach."
+  },
+  {
+    "id": "fs-b-m8a",
+    "who": "command",
+    "text": "We have the initiative. Their fuel depot sits inside the Karst rocks, ringed with turrets. Burn the silos and their fleet goes hungry."
+  },
+  {
+    "id": "fs-b-m8b",
+    "who": "command",
+    "text": "Candlewake is hurt, and that carrier is still out there. We are falling back to the gate. Lantern Flight, you are all the cover we have."
+  },
+  {
+    "id": "fs-b-m9",
+    "who": "command",
+    "text": "The Last Reckoning is hiding in the Shroud, waiting for its escorts. Find it. Scan the pickets and bring me a position, quietly."
+  },
+  {
+    "id": "fs-b-m10a",
+    "who": "command",
+    "text": "Their gate fortress guards the only road home for that flagship. Take down its emitters, then its core. Close the door behind them."
+  },
+  {
+    "id": "fs-b-m10b",
+    "who": "command",
+    "text": "They are coming for Farstar Light with everything they have. The station must stand. If the light goes out, so does the Reach."
+  },
+  {
+    "id": "fs-b-m11a",
+    "who": "command",
+    "text": "This is it. The Last Reckoning is alone, and its road home is shut. Emitters, engines, bridge. Every lantern we have flies with you."
+  },
+  {
+    "id": "fs-b-m11b",
+    "who": "command",
+    "text": "The flagship is closing on the Light. We cannot kill it, but we can stop it. Break its engines before it reaches firing range."
+  },
+  {
+    "id": "fs-b-m11c",
+    "who": "command",
+    "text": "Farstar Light is lost. The last transports are leaving now. Nothing matters but those ships. Get them to the gate, Lantern."
+  },
+  {
+    "id": "fs-d-win1",
+    "who": "command",
+    "text": "Clean work, Lantern Flight. Come home."
+  },
+  {
+    "id": "fs-d-win2",
+    "who": "command",
+    "text": "That is how it is done. The Reach owes you a drink."
+  },
+  {
+    "id": "fs-d-part1",
+    "who": "command",
+    "text": "Not clean, but it will serve. Get patched up."
+  },
+  {
+    "id": "fs-d-fail1",
+    "who": "command",
+    "text": "We lost that one. Learn from it, because the Tithe will."
+  },
+  {
+    "id": "fs-d-fail2",
+    "who": "command",
+    "text": "Bring your ship home. We will find another way."
+  },
+  {
+    "id": "fs-d-dead",
+    "who": "command",
+    "text": "Beacon picked up. A tug is on its way, pilot. Stay awake."
+  },
+  {
+    "id": "fs-d-m2-fail",
+    "who": "command",
+    "text": "The haulers are gone. The yards will go cold without that ore."
+  },
+  {
+    "id": "fs-d-m4-win",
+    "who": "command",
+    "text": "The Writ of Ash is scrap. The gate is ours again."
+  },
+  {
+    "id": "fs-d-m7-win",
+    "who": "command",
+    "text": "Quiet Seizure is dead in space. Their fighters have nowhere to land."
+  },
+  {
+    "id": "fs-d-m10b-win",
+    "who": "command",
+    "text": "The Light still burns. I did not think I would say that tonight."
+  },
+  {
+    "id": "fs-c-launch",
+    "who": "command",
+    "text": "Lantern Flight, you are clear. Good hunting."
+  },
+  {
+    "id": "fs-c-hostile",
+    "who": "command",
+    "text": "They have opened fire. Weapons free."
+  },
+  {
+    "id": "fs-c-wave",
+    "who": "command",
+    "text": "New contacts. Another wing coming in."
+  },
+  {
+    "id": "fs-c-bombers",
+    "who": "command",
+    "text": "Bombers inbound. Stop them before they release."
+  },
+  {
+    "id": "fs-c-torp",
+    "who": "command",
+    "text": "Torpedoes in the dark! Shoot them down!"
+  },
+  {
+    "id": "fs-c-hauler-hit",
+    "who": "command",
+    "text": "The convoy is taking fire. Get in there!"
+  },
+  {
+    "id": "fs-c-asset-lost",
+    "who": "command",
+    "text": "We just lost one. Protect the rest."
+  },
+  {
+    "id": "fs-c-gate",
+    "who": "command",
+    "text": "They are at the gate. Jumping now."
+  },
+  {
+    "id": "fs-c-emitters",
+    "who": "command",
+    "text": "Emitters are down. Her hull is open to you."
+  },
+  {
+    "id": "fs-c-engines",
+    "who": "command",
+    "text": "Engines are gone. She is drifting."
+  },
+  {
+    "id": "fs-c-bridge",
+    "who": "command",
+    "text": "Her bridge is exposed. Finish it."
+  },
+  {
+    "id": "fs-c-capkill",
+    "who": "command",
+    "text": "She is breaking up! All craft, get clear!"
+  },
+  {
+    "id": "fs-c-scan",
+    "who": "command",
+    "text": "Good scan. On to the next."
+  },
+  {
+    "id": "fs-c-scan-done",
+    "who": "command",
+    "text": "That is all of them. Bring it home."
+  },
+  {
+    "id": "fs-c-mines",
+    "who": "command",
+    "text": "Mines ahead. Keep your distance and shoot them out."
+  },
+  {
+    "id": "fs-c-time",
+    "who": "command",
+    "text": "You are running out of time, Lantern."
+  },
+  {
+    "id": "fs-c-station-hit",
+    "who": "command",
+    "text": "The station is being hit. We cannot take much more."
+  },
+  {
+    "id": "fs-c-carrier-hit",
+    "who": "command",
+    "text": "Candlewake is taking hits. Clear our path!"
+  },
+  {
+    "id": "fs-c-dock",
+    "who": "command",
+    "text": "Your hull is critical. Dock for repairs."
+  },
+  {
+    "id": "fs-c-pods",
+    "who": "command",
+    "text": "The tug has another pod aboard. Keep them covered."
+  },
+  {
+    "id": "fs-c-evac-half",
+    "who": "command",
+    "text": "Half of them are away. Hold that line."
+  },
+  {
+    "id": "fs-c-bombard",
+    "who": "command",
+    "text": "Bombardment has started. Anyone still loading is gone."
+  },
+  {
+    "id": "fs-c-last",
+    "who": "command",
+    "text": "Last transport is away. Well flown."
+  },
+  {
+    "id": "fs-c-flagship",
+    "who": "command",
+    "text": "There she is. The Last Reckoning."
+  },
+  {
+    "id": "fs-c-arena",
+    "who": "command",
+    "text": "Vigil simulator is live. The waves will not stop. Show me how long you last."
+  },
+  {
+    "id": "fs-c-arena-ace",
+    "who": "command",
+    "text": "Simulated Auditor inbound. She cheats. So should you."
+  },
+  {
+    "id": "fs-w-form",
+    "who": "wing",
+    "text": "Moth on your wing. Lead the way."
+  },
+  {
+    "id": "fs-w-kill1",
+    "who": "wing",
+    "text": "Splash one!"
+  },
+  {
+    "id": "fs-w-kill2",
+    "who": "wing",
+    "text": "Scratch another collector."
+  },
+  {
+    "id": "fs-w-nice",
+    "who": "wing",
+    "text": "Good kill, Lead!"
+  },
+  {
+    "id": "fs-w-tail",
+    "who": "wing",
+    "text": "Lead, one on your tail. Break!"
+  },
+  {
+    "id": "fs-w-help",
+    "who": "wing",
+    "text": "I have one on me. I cannot shake it!"
+  },
+  {
+    "id": "fs-w-thanks",
+    "who": "wing",
+    "text": "He is off me. Thanks, Lead."
+  },
+  {
+    "id": "fs-w-missile",
+    "who": "wing",
+    "text": "Missile! Roll, roll!"
+  },
+  {
+    "id": "fs-w-hit",
+    "who": "wing",
+    "text": "I am hit. Still flying."
+  },
+  {
+    "id": "fs-w-down",
+    "who": "wing",
+    "text": "Wingman down! I see a pod. He is out."
+  },
+  {
+    "id": "fs-w-eject",
+    "who": "wing",
+    "text": "Moth is out. Sorry, Lead. Ejecting!"
+  },
+  {
+    "id": "fs-w-attack",
+    "who": "wing",
+    "text": "Copy. Attacking your target."
+  },
+  {
+    "id": "fs-w-cover",
+    "who": "wing",
+    "text": "Copy. Covering you."
+  },
+  {
+    "id": "fs-w-shield",
+    "who": "wing",
+    "text": "Lead, your shields are gone. Pull out!"
+  },
+  {
+    "id": "fs-w-low",
+    "who": "wing",
+    "text": "Lead, your hull is in ribbons. Go easy."
+  },
+  {
+    "id": "fs-w-cap",
+    "who": "wing",
+    "text": "Look at the size of that thing."
+  },
+  {
+    "id": "fs-w-turrets",
+    "who": "wing",
+    "text": "Those turrets are tracking us. Stay fast."
+  },
+  {
+    "id": "fs-w-ace",
+    "who": "wing",
+    "text": "That is her. The white ship, coming in high."
+  },
+  {
+    "id": "fs-w-nebula",
+    "who": "wing",
+    "text": "I cannot see a thing in this soup."
+  },
+  {
+    "id": "fs-w-clear",
+    "who": "wing",
+    "text": "Scope is clear."
+  },
+  {
+    "id": "fs-w-bomber",
+    "who": "wing",
+    "text": "Bomber wing, low. I am on the leader."
+  },
+  {
+    "id": "fs-w-mine",
+    "who": "wing",
+    "text": "Mine! It woke up. Shoot it!"
+  },
+  {
+    "id": "fs-w-final",
+    "who": "wing",
+    "text": "Whatever happens, Lead. It has been an honour."
+  },
+  {
+    "id": "fs-r-intro",
+    "who": "rival",
+    "text": "Lantern Flight. I am Auditor Kraye. Your account is overdue."
+  },
+  {
+    "id": "fs-r-taunt1",
+    "who": "rival",
+    "text": "You fly well, for a debtor."
+  },
+  {
+    "id": "fs-r-taunt2",
+    "who": "rival",
+    "text": "Every shot you fire is added to the bill."
+  },
+  {
+    "id": "fs-r-hit",
+    "who": "rival",
+    "text": "A scratch. I will itemise it."
+  },
+  {
+    "id": "fs-r-behind",
+    "who": "rival",
+    "text": "I am behind you, Lantern. I am always behind you."
+  },
+  {
+    "id": "fs-r-retreat",
+    "who": "rival",
+    "text": "Enough. This audit is adjourned. I will collect another day."
+  },
+  {
+    "id": "fs-r-return",
+    "who": "rival",
+    "text": "Did you think the ledger forgot you?"
+  },
+  {
+    "id": "fs-r-wingkill",
+    "who": "rival",
+    "text": "One lantern out. How many are left?"
+  },
+  {
+    "id": "fs-r-flagship",
+    "who": "rival",
+    "text": "You cannot stop a reckoning. You can only owe it."
+  },
+  {
+    "id": "fs-r-death",
+    "who": "rival",
+    "text": "So. Paid... in full."
+  },
+  {
+    "id": "fs-r-win",
+    "who": "rival",
+    "text": "Account closed."
+  }
+]
