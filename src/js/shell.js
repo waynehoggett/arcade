@@ -6,7 +6,7 @@
   const input = AG.input, audio = AG.audio, gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx;
   const $ = id => document.getElementById(id);
   const OFFLINE_COPY = !!window.AG_OFFLINE;
-  const VOLUMES = { 1: 'Early console era', 2: '16-bit era' };
+  const VOLUMES = { 1: 'Early console era', 2: '16-bit era', 3: '32-bit era', 4: 'Handheld era' };
 
   // the page's markup lives in a template so the offline copy can be rebuilt from it untouched
   document.body.appendChild($('shell-template').content.cloneNode(true));
@@ -52,7 +52,7 @@
     });
     const soon = document.createElement('div');
     soon.className = 'card soon';
-    soon.innerHTML = '<span class="num">V3</span><span class="name">32-bit era</span><span class="kind">Racer, anti-grav racer, 3D platformer, arena shooter</span><span class="score">In development</span>';
+    soon.innerHTML = '<span class="num">+</span><span class="name">More to come</span><span class="kind">Anti-grav racer, arena shooter</span><span class="score">In development</span>';
     rail.appendChild(soon);
   }
   function refreshScores() {
@@ -97,6 +97,7 @@
   }
   function startDemo() {
     AG.demo = true; fx.reset(); veil = 1;
+    gfx.bloomK = def.bloom === undefined ? 1 : def.bloom;
     game = def.create();
     audio.music.duck = 1; audio.music.play('menu');
   }
@@ -106,6 +107,7 @@
   function play() {
     closeModal(true);
     AG.demo = false; fx.reset(); veil = 1;
+    gfx.bloomK = def.bloom === undefined ? 1 : def.bloom;
     game = def.create();
     setState('playing');
     audio.unlock(); audio.preload(); sfx.start();

@@ -1,0 +1,333 @@
+'use strict';
+/* Afterglow Arcade: a small low-poly 3D renderer for the 32-bit era games.
+   Flat-shaded, vertex-coloured triangles with one sun, sky light and distance fog, drawn with WebGL 2 into an
+   offscreen canvas that the game then lays onto the arcade's 2D canvas (so HUD, particles and bloom work as usual).
+   Axes: x right, y up, z toward the viewer on a map seen from above. A heading angle a faces (cos a, 0, sin a),
+   the same as the 2D games, and models are built nose toward +x. */
+(function () {
+  const W = AG.W, H = AG.H;
+  const cv = document.createElement('canvas');
+  let gl = null, prog = null, U = {}, gen = 0, lost = false;
+  const VP = new Float32Array(16), V = new Float32Array(16), P = new Float32Array(16), M = new Float32Array(16), ID = new Float32Array(16);
+  ID[0] = ID[5] = ID[10] = ID[15] = 1;
+  const cam = { ex: 0, ey: 0, ez: 0, f: 1 };
+  const WHITE = [1, 1, 1];
+
+  const VS = `#version 300 es
+  in vec3 aPos; in vec3 aCol; in float aPaint;
+  uniform mat4 uVP, uM; uniform vec3 uTint; uniform float uTime, uWave;
+  out vec3 vCol; out vec3 vW;
+  void main() {
+    vec4 w = uM * vec4(aPos, 1.0);
+    if (uWave > 0.0) w.y += (sin(w.x * 0.21 + uTime * 1.4) + sin(w.z * 0.17 - uTime * 1.1 + 1.7) + sin((w.x + w.z) * 0.33 + uTime * 2.1) * 0.5) * uWave;
+    vW = w.xyz;
+    vCol = aCol * mix(vec3(1.0), uTint, aPaint);
+    gl_Position = uVP * w;
+  }`;
+  const FS = `#version 300 es
+  precision highp float;
+  in vec3 vCol; in vec3 vW;
+  uniform vec3 uEye, uSun, uSunCol, uAmb, uSkyCol, uFog; uniform vec2 uFogR;
+  uniform float uAlpha, uEmis, uSpec, uAdd, uWave;
+  out vec4 o;
+  void main() {
+    vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+    vec3 toEye = uEye - vW; float dist = length(toEye); vec3 v = toEye / dist;
+    if (dot(n, v) < 0.0) n = -n;
+    if (uWave > 0.0) n = normalize(vec3(n.x * 4.0, n.y, n.z * 4.0));   // swells are shallow: steepen them for the light
+    float d = max(dot(n, uSun), 0.0);
+    vec3 lit = vCol * (uAmb + uSunCol * d * 0.72 + uSkyCol * (n.y * 0.5 + 0.5) * 0.36);
+    if (uSpec > 0.0) lit += uSunCol * pow(max(dot(reflect(-uSun, n), v), 0.0), 28.0) * uSpec;
+    vec3 col = mix(lit, vCol, uEmis);
+    float fog = clamp((dist - uFogR.x) / (uFogR.y - uFogR.x), 0.0, 1.0);
+    col = mix(col, uFog, fog * fog * (1.0 - uEmis * 0.6));
+    o = vec4(col * uAlpha, uAlpha * (1.0 - uAdd));
+  }`;
+
+  function compile(type, src) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  function setup() {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.bindAttribLocation(prog, 0, 'aPos'); gl.bindAttribLocation(prog, 1, 'aCol'); gl.bindAttribLocation(prog, 2, 'aPaint');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    U = {};
+    for (const n of ['uVP', 'uM', 'uTint', 'uTime', 'uWave', 'uEye', 'uSun', 'uSunCol', 'uAmb', 'uSkyCol', 'uFog', 'uFogR', 'uAlpha', 'uEmis', 'uSpec', 'uAdd']) U[n] = gl.getUniformLocation(prog, n);
+    gen++;
+  }
+  function init() {
+    try {
+      gl = cv.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: true, depth: true, powerPreference: 'high-performance' });
+      if (!gl) return false;
+      setup();
+    } catch (e) { gl = null; return false; }
+    cv.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; });
+    cv.addEventListener('webglcontextrestored', () => { try { setup(); lost = false; } catch (e) { gl = null; } });
+    return true;
+  }
+
+  /* ---- colours: '#rrggbb' or [r, g, b] in 0..1 ---- */
+  const colCache = new Map();
+  function rgb(c) {
+    if (typeof c !== 'string') return c;
+    let v = colCache.get(c);
+    if (!v) { const n = parseInt(c.slice(1), 16); v = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colCache.set(c, v); }
+    return v;
+  }
+
+  /* ---- geometry builder: collect coloured triangles, then build() uploads them ---- */
+  class Geo {
+    constructor() { this.v = []; this.jit = 0; this.paint = 0; this.ox = 0; this.oy = 0; this.oz = 0; this.c = 1; this.s = 0; this.k = 1; this._r = AG.u.rng(7); }
+    /* following shapes are placed at (x, y, z), turned by heading a and scaled by k */
+    at(x, y, z, a, k) { this.ox = x || 0; this.oy = y || 0; this.oz = z || 0; this.c = Math.cos(a || 0); this.s = Math.sin(a || 0); this.k = k || 1; return this; }
+    _p(x, y, z, col, sh) {
+      const k = this.k, X = x * k, Z = z * k;
+      this.v.push(this.ox + X * this.c - Z * this.s, this.oy + y * k, this.oz + X * this.s + Z * this.c, col[0] * sh, col[1] * sh, col[2] * sh, this.paint);
+    }
+    tri(a, b, c, col) {
+      col = rgb(col);
+      const sh = this.jit ? 1 + (this._r() - 0.5) * 2 * this.jit : 1;
+      this._p(a[0], a[1], a[2], col, sh); this._p(b[0], b[1], b[2], col, sh); this._p(c[0], c[1], c[2], col, sh);
+      return this;
+    }
+    quad(a, b, c, d, col) {
+      col = rgb(col);
+      const sh = this.jit ? 1 + (this._r() - 0.5) * 2 * this.jit : 1;
+      this._p(a[0], a[1], a[2], col, sh); this._p(b[0], b[1], b[2], col, sh); this._p(c[0], c[1], c[2], col, sh);
+      this._p(a[0], a[1], a[2], col, sh); this._p(c[0], c[1], c[2], col, sh); this._p(d[0], d[1], d[2], col, sh);
+      return this;
+    }
+    /* box centred on (x, y, z). top / bottom shrink factors give tapered shapes (taper 0.6 = top is 60% of the base). */
+    box(x, y, z, sx, sy, sz, col, taperX, taperZ, topCol) {
+      const hx = sx / 2, hy = sy / 2, hz = sz / 2, tx = hx * (taperX === undefined ? 1 : taperX), tz = hz * (taperZ === undefined ? (taperX === undefined ? 1 : taperX) : taperZ);
+      const a = [x - hx, y - hy, z - hz], b = [x + hx, y - hy, z - hz], c = [x + hx, y - hy, z + hz], d = [x - hx, y - hy, z + hz];
+      const e = [x - tx, y + hy, z - tz], f = [x + tx, y + hy, z - tz], g = [x + tx, y + hy, z + tz], h = [x - tx, y + hy, z + tz];
+      this.quad(e, f, g, h, topCol || col); this.quad(a, b, c, d, col);
+      this.quad(a, b, f, e, col); this.quad(b, c, g, f, col); this.quad(c, d, h, g, col); this.quad(d, a, e, h, col);
+      return this;
+    }
+    /* upright n-sided column from y to y + h, radius r at the base and r2 at the top (0 = cone) */
+    cyl(x, y, z, r, h, n, col, r2, topCol) {
+      if (r2 === undefined) r2 = r;
+      const T = Math.PI * 2;
+      for (let i = 0; i < n; i++) {
+        const a0 = i / n * T, a1 = (i + 1) / n * T, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p0 = [x + c0 * r, y, z + s0 * r], p1 = [x + c1 * r, y, z + s1 * r];
+        if (r2 > 0) {
+          const q0 = [x + c0 * r2, y + h, z + s0 * r2], q1 = [x + c1 * r2, y + h, z + s1 * r2];
+          this.quad(p0, p1, q1, q0, col); this.tri([x, y + h, z], q0, q1, topCol || col);
+        } else this.tri(p0, p1, [x, y + h, z], col);
+        this.tri([x, y, z], p1, p0, col);
+      }
+      return this;
+    }
+    /* column lying along x (wheels, cannon barrels): centre (x, y, z), length len */
+    rod(x, y, z, r, len, n, col, r2) {
+      if (r2 === undefined) r2 = r;
+      const T = Math.PI * 2, x0 = x - len / 2, x1 = x + len / 2;
+      for (let i = 0; i < n; i++) {
+        const a0 = i / n * T, a1 = (i + 1) / n * T, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p0 = [x0, y + c0 * r, z + s0 * r], p1 = [x0, y + c1 * r, z + s1 * r], q0 = [x1, y + c0 * r2, z + s0 * r2], q1 = [x1, y + c1 * r2, z + s1 * r2];
+        this.quad(p0, p1, q1, q0, col); this.tri([x0, y, z], p1, p0, col); this.tri([x1, y, z], q0, q1, col);
+      }
+      return this;
+    }
+    /* column lying along z (axles seen from the side) */
+    rodZ(x, y, z, r, len, n, col) {
+      const T = Math.PI * 2, z0 = z - len / 2, z1 = z + len / 2;
+      for (let i = 0; i < n; i++) {
+        const a0 = i / n * T, a1 = (i + 1) / n * T, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p0 = [x + c0 * r, y + s0 * r, z0], p1 = [x + c1 * r, y + s1 * r, z0], q0 = [x + c0 * r, y + s0 * r, z1], q1 = [x + c1 * r, y + s1 * r, z1];
+        this.quad(p0, p1, q1, q0, col); this.tri([x, y, z0], p1, p0, col); this.tri([x, y, z1], q0, q1, col);
+      }
+      return this;
+    }
+    /* faceted ball */
+    ball(x, y, z, r, col, seg, ry) {
+      const n = seg || 6, m = Math.max(3, n >> 1), T = Math.PI * 2; ry = ry || r;
+      const pt = (i, j) => { const th = j / m * Math.PI, ph = i / n * T, s = Math.sin(th); return [x + Math.cos(ph) * s * r, y + Math.cos(th) * ry, z + Math.sin(ph) * s * r]; };
+      for (let j = 0; j < m; j++) for (let i = 0; i < n; i++) {
+        const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+        if (j === 0) this.tri(a, c, d, col); else if (j === m - 1) this.tri(a, b, d, col); else this.quad(a, b, c, d, col);
+      }
+      return this;
+    }
+    /* flat disc on the ground plane */
+    disc(x, y, z, r, n, col, r0) {
+      const T = Math.PI * 2;
+      for (let i = 0; i < n; i++) {
+        const a0 = i / n * T, a1 = (i + 1) / n * T;
+        const p0 = [x + Math.cos(a0) * r, y, z + Math.sin(a0) * r], p1 = [x + Math.cos(a1) * r, y, z + Math.sin(a1) * r];
+        if (r0) this.quad([x + Math.cos(a0) * r0, y, z + Math.sin(a0) * r0], p0, p1, [x + Math.cos(a1) * r0, y, z + Math.sin(a1) * r0], col);
+        else this.tri([x, y, z], p0, p1, col);
+      }
+      return this;
+    }
+    /* upload. Pass the mesh this one replaces to reuse its buffer. */
+    build(old) {
+      const mesh = old || { buf: null, vao: null, n: 0, gen: -1, data: null, sent: null };
+      mesh.data = new Float32Array(this.v); mesh.n = this.v.length / 7;
+      return mesh;
+    }
+  }
+  function upload(mesh) {
+    if (mesh.gen !== gen) { mesh.buf = gl.createBuffer(); mesh.vao = gl.createVertexArray(); }
+    gl.bindVertexArray(mesh.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+    mesh.gen = gen; mesh.sent = mesh.data;
+  }
+
+  /* ---- matrices (column-major) ---- */
+  function perspective(out, fovY, aspect, near, far) {
+    const f = 1 / Math.tan(fovY / 2), nf = 1 / (near - far);
+    out.fill(0); out[0] = f / aspect; out[5] = f; out[10] = (far + near) * nf; out[11] = -1; out[14] = 2 * far * near * nf;
+    return f;
+  }
+  function lookAt(out, ex, ey, ez, tx, ty, tz) {
+    let zx = ex - tx, zy = ey - ty, zz = ez - tz, l = Math.hypot(zx, zy, zz) || 1; zx /= l; zy /= l; zz /= l;
+    let xx = zz, xy = 0, xz = -zx; l = Math.hypot(xx, xz) || 1; xx /= l; xz /= l;       // up (0,1,0) x z
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0; out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0; out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+    out[12] = -(xx * ex + xy * ey + xz * ez); out[13] = -(yx * ex + yy * ey + yz * ez); out[14] = -(zx * ex + zy * ey + zz * ez); out[15] = 1;
+  }
+  function mul(out, a, b) {
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++)
+      out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  }
+
+  const G3 = AG.gl3d = {
+    ok: false, canvas: cv, Geo, rgb,
+    geo: () => new Geo(),
+    get lost() { return lost || !gl; },
+
+    /* start a frame. o: { eye:[x,y,z], target:[x,y,z], fov (degrees), near, far, sun:[x,y,z], sunCol, amb, sky, fog, fogNear, fogFar, time } */
+    begin(o) {
+      if (!gl || lost) return false;
+      const gc = AG.gfx.ctx.canvas;
+      const w = Math.min(1920, Math.max(640, gc.width)), h = Math.round(w * H / W);
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(prog);
+      cam.f = perspective(P, (o.fov || 50) * Math.PI / 180, W / H, o.near || 0.5, o.far || 600);
+      cam.ex = o.eye[0]; cam.ey = o.eye[1]; cam.ez = o.eye[2];
+      lookAt(V, cam.ex, cam.ey, cam.ez, o.target[0], o.target[1], o.target[2]);
+      mul(VP, P, V);
+      gl.uniformMatrix4fv(U.uVP, false, VP);
+      gl.uniform3f(U.uEye, cam.ex, cam.ey, cam.ez);
+      const s = o.sun || [0.4, 0.8, 0.3], sl = Math.hypot(s[0], s[1], s[2]) || 1;
+      gl.uniform3f(U.uSun, s[0] / sl, s[1] / sl, s[2] / sl);
+      gl.uniform3fv(U.uSunCol, rgb(o.sunCol || '#fff2d6'));
+      gl.uniform3fv(U.uAmb, rgb(o.amb || '#2a2f45'));
+      gl.uniform3fv(U.uSkyCol, rgb(o.sky || '#3a4a66'));
+      gl.uniform3fv(U.uFog, rgb(o.fog || '#8fb4d9'));
+      gl.uniform2f(U.uFogR, o.fogNear || 80, o.fogFar || 400);
+      gl.uniform1f(U.uTime, o.time || 0);
+      return true;
+    },
+    /* model matrix for position, heading, pitch (nose up), roll (right side down) and scale */
+    at(x, y, z, yaw, pitch, roll, sx, sy, sz) {
+      const ca = Math.cos(yaw || 0), sa = Math.sin(yaw || 0), cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0), cr = Math.cos(roll || 0), sr = Math.sin(roll || 0);
+      if (sx === undefined) sx = 1; if (sy === undefined) sy = sx; if (sz === undefined) sz = sx;
+      M[0] = cp * ca * sx; M[1] = sp * sx; M[2] = cp * sa * sx; M[3] = 0;
+      M[4] = (-cr * sp * ca - sr * sa) * sy; M[5] = cr * cp * sy; M[6] = (-cr * sp * sa + sr * ca) * sy; M[7] = 0;
+      M[8] = (sr * sp * ca - cr * sa) * sz; M[9] = -sr * cp * sz; M[10] = (sr * sp * sa + cr * ca) * sz; M[11] = 0;
+      M[12] = x; M[13] = y; M[14] = z; M[15] = 1;
+      return M;
+    },
+    /* draw a mesh. o (all optional): tint (for painted faces), alpha, emis 0..1 (unlit), wave (water swell height), spec, add (additive glow), nodepth */
+    draw(mesh, m, o) {
+      if (!gl || lost || !mesh || !mesh.n) return;
+      if (mesh.gen !== gen || mesh.sent !== mesh.data) upload(mesh); else gl.bindVertexArray(mesh.vao);
+      gl.uniformMatrix4fv(U.uM, false, m || ID);
+      gl.uniform3fv(U.uTint, o && o.tint ? rgb(o.tint) : WHITE);
+      gl.uniform1f(U.uAlpha, o && o.alpha !== undefined ? o.alpha : 1);
+      gl.uniform1f(U.uEmis, o && o.emis ? o.emis : 0);
+      gl.uniform1f(U.uWave, o && o.wave ? o.wave : 0);
+      gl.uniform1f(U.uSpec, o && o.spec ? o.spec : 0);
+      gl.uniform1f(U.uAdd, o && o.add ? 1 : 0);
+      const soft = o && (o.nodepth || o.add || (o.alpha !== undefined && o.alpha < 1));
+      gl.depthMask(!soft);
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.n);
+    },
+    /* lay the finished 3D frame onto the arcade canvas */
+    blit(c) { if (gl && !lost) c.drawImage(cv, 0, 0, W, H); },
+    /* world point to arcade-canvas coordinates. out.s = canvas units per world unit there; out.vis false when behind the camera */
+    project(x, y, z, out) {
+      const cw = VP[3] * x + VP[7] * y + VP[11] * z + VP[15];
+      out.vis = cw > 0.3;
+      if (!out.vis) { out.x = -9999; out.y = -9999; out.s = 0; return out; }
+      out.x = ((VP[0] * x + VP[4] * y + VP[8] * z + VP[12]) / cw * 0.5 + 0.5) * W;
+      out.y = (0.5 - (VP[1] * x + VP[5] * y + VP[9] * z + VP[13]) / cw * 0.5) * H;
+      out.s = H / 2 * cam.f / cw;
+      return out;
+    },
+    /* shown instead of a game when the browser has no WebGL 2 */
+    unavailable(c) {
+      c.fillStyle = '#05030f'; c.fillRect(0, 0, W, H);
+      AG.gfx.text(c, '3D is not available in this browser', W / 2, H / 2 - 20, 54, '#fff', 'center', 'display');
+      AG.gfx.text(c, 'The 32-bit era games need WebGL 2. Try a current Edge or Chrome.', W / 2, H / 2 + 50, 32, '#b9b4d6', 'center', 'ui', 500);
+    }
+  };
+  G3.ok = init();
+
+  /* ---- world-space particles, drawn on the 2D canvas over the 3D frame (spray, smoke, sparks, debris) ---- */
+  const PT = { x: 0, y: 0, s: 0, vis: false };
+  AG.Particles3 = class {
+    constructor(max) { this.p = []; this.max = max || 500; }
+    add(o) {
+      if (this.p.length >= this.max) this.p.shift();
+      o.t = 0; o.life = o.life || 0.6; o.size = o.size || 0.4; o.vx = o.vx || 0; o.vy = o.vy || 0; o.vz = o.vz || 0;
+      o.g = o.g === undefined ? 0 : o.g; o.drag = o.drag === undefined ? 1.5 : o.drag; o.grow = o.grow || 0;
+      this.p.push(o);
+    }
+    burst(x, y, z, color, n, speed, o) {
+      o = o || {};
+      const r = AG.u.rand;
+      for (let i = 0; i < n; i++) {
+        const a = r(Math.PI * 2), up = o.up === undefined ? r(0.2, 1) : o.up * r(0.5, 1), s = speed * r(0.3, 1);
+        this.add({ x, y, z, vx: Math.cos(a) * s, vy: up * speed, vz: Math.sin(a) * s, color: o.colors ? o.colors[i % o.colors.length] : color, life: (o.life || 0.6) * r(0.5, 1), size: (o.size || 0.4) * r(0.6, 1.3), g: o.g === undefined ? -18 : o.g, drag: o.drag, grow: o.grow, add: o.add, floor: o.floor });
+      }
+    }
+    update(dt) {
+      const p = this.p;
+      for (let i = p.length - 1; i >= 0; i--) {
+        const q = p[i];
+        q.t += dt;
+        if (q.t >= q.life) { p[i] = p[p.length - 1]; p.pop(); continue; }
+        const d = Math.exp(-q.drag * dt);
+        q.vx *= d; q.vz *= d; q.vy = q.vy * d + q.g * dt;
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        if (q.floor !== undefined && q.y < q.floor) { q.y = q.floor; q.vy = 0; }
+      }
+    }
+    draw(c) {
+      const p = this.p;
+      if (!p.length) return;
+      c.save();
+      for (let i = 0; i < p.length; i++) {
+        const q = p[i];
+        G3.project(q.x, q.y, q.z, PT);
+        if (!PT.vis) continue;
+        const k = 1 - q.t / q.life, r = (q.size + q.grow * q.t) * PT.s * (q.add ? 0.5 + 0.5 * k : 1);
+        if (r < 0.4 || PT.x < -r || PT.x > W + r || PT.y < -r || PT.y > H + r) continue;
+        c.globalCompositeOperation = q.add ? 'lighter' : 'source-over';
+        c.globalAlpha = (q.alpha || 1) * (q.add ? k : Math.min(1, k * 2));
+        c.fillStyle = q.color;
+        c.beginPath(); c.arc(PT.x, PT.y, r, 0, Math.PI * 2); c.fill();
+      }
+      c.restore();
+    }
+  };
+})();

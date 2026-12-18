@@ -98,7 +98,7 @@
   /* ---- recorded effects and music ----
      Files in audio/ (made with ElevenLabs). The offline copy carries them inline as window.AG_AUDIO.
      Everything still works without them: effects fall back to the synth, music to the sequencer below. */
-  const MUSIC_FILES = ['menu', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember'];
+  const MUSIC_FILES = ['menu', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember', 'lancer', 'prism', 'brine', 'apex', 'skyline'];
   const SAMPLES = { boom: 'sfx-boom', bigBoom: 'sfx-bigboom', power: 'sfx-power', clear: 'sfx-clear', over: 'sfx-over' };
   const src = name => (window.AG_AUDIO && window.AG_AUDIO[name]) || ('audio/' + name + '.mp3');
   audio.files = MUSIC_FILES.concat(Object.values(SAMPLES));

@@ -18,6 +18,7 @@ const scripts = [
   'js/games/sparkrunner.js', 'js/games/redline-dusk.js', 'js/games/emberkeep.js',
   'js/games/comet-lancer.js', 'js/games/prism-drop.js',
   'js/games/brinebound.js', 'js/games/apex-drift.js', 'js/games/skyline-dash.js',
+  'js/games/beatline.js',
   'js/shell.js'
 ].filter(f => existsSync(src(f)));
 

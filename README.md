@@ -12,8 +12,13 @@ and an offline copy. Keyboard works too.
 | 04 | **Sparkrunner** | 2 · 16-bit era | Side-scrolling platformer: double jump, dash, stomp chains, a beacon at the end of each stage |
 | 05 | **Redline Dusk** | 2 | Checkpoint road racer: hills, traffic, close-pass bonuses, a clock to beat |
 | 06 | **Emberkeep** | 2 | Dungeon action: three-swing sword combo, dash, a warden every fifth chamber |
+| 07 | **Comet Lancer** | 2 | Side-scrolling space shooter: weapon pickups, a charge shot, a boss at the end of each sector |
+| 08 | **Prism Drop** | 2 | Falling-gem puzzler: match four of a colour, build chains, hold back the rising slag |
+| 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon |
+| 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
+| 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
 
-Volume 3 (32-bit era: racer, anti-grav racer, 3D platformer, arena shooter) is planned next.
+Volume 3 is drawn in low-poly 3D with WebGL2. Still on the list for it: an anti-grav racer and an arena shooter.
 
 ## Play
 
@@ -27,8 +32,8 @@ On-screen prompts show Xbox buttons by default (Settings > Button prompts switch
 | Action | Controller | Keyboard |
 |--------|-----------|----------|
 | Move / steer | Left stick or D-pad | Arrows or WASD |
-| Fire / jump / sword / accelerate / confirm | A (also X, RB, RT) | Space or Z / Enter |
-| Dash / brake | B (also Y, LB, LT) | X |
+| Fire / jump / sword / rotate / accelerate / confirm | A (also X, RB, RT) | Space or Z / Enter |
+| Dash / brake and drift / spin / powder keg | B (also Y, LB, LT) | X |
 | Pause | Menu (Start) | Esc or P |
 | Back | B | Esc |
 | Next / previous game, jump between volumes | D-pad or stick left/right, up/down | Arrows |
@@ -72,13 +77,16 @@ src/
   audio/*.mp3           music tracks and the larger effects
   site/                 hosted-site extras: service worker, app manifest, icons
   js/gfx.js             canvas scaling, bloom, shake, particles, HUD helpers
+  js/gl3d.js            small WebGL2 low-poly renderer for the 32-bit era games (flat shading, fog, water)
   js/shell.js           arcade screen, attract mode, pause, settings, full screen, offline copy
   js/games/*.js         one file per game; each registers itself with AG.games
 ```
 
 A game is an object pushed onto `AG.games` (with a `volume` number for its era) whose `create()` returns
 `{ update(dt, ctl), draw(ctx), ai(ctl, dt), over, score, summary() }`.
-`ai` drives the game when it runs as the menu's attract mode.
+`ai` drives the game when it runs as the menu's attract mode. The 3D games build meshes with `AG.gl3d.geo()`,
+render between `AG.gl3d.begin()` and `AG.gl3d.blit(ctx)`, then draw their HUD on the same 2D canvas; a game
+can set `bloom` (0 to 1) to scale the glow pass.
 
 ## Fonts
 

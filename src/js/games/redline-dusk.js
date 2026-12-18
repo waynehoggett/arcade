@@ -6,8 +6,8 @@
   const W = AG.W, H = AG.H, gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx;
 
   const SEG = 200, ROAD = 2000, CAM_H = 1000, DEPTH = 1 / Math.tan(50 * Math.PI / 180), DRAW = 170;
-  const MAX = SEG * 60, ACCEL = MAX / 4.2, BRAKE = MAX * 1.1, DECEL = MAX / 5, OFF_DECEL = MAX / 1.5, OFF_LIMIT = MAX / 3.4;
-  const PLAYER_Z = CAM_H * DEPTH, CARW = 0.3, CP = 1200, LEN = 3600, CENTRIFUGAL = 0.3;
+  const MAX = SEG * 60, ACCEL = MAX / 4.2, BRAKE = MAX * 1.1, DECEL = MAX / 5, OFF_DECEL = MAX / 2.6, OFF_LIMIT = MAX / 2.3;
+  const PLAYER_Z = CAM_H * DEPTH, CARW = 0.3, CP = 1200, LEN = 3600, CENTRIFUGAL = 0.2;
   const LANES = [-0.66, 0, 0.66];
   const C = { car: '#ff3d6e', lamp: '#ffd166', lane: '#7df9ff', chev: '#ffd166' };
   const TRAFFIC = ['#7df9ff', '#ffd166', '#b48cff', '#7dffb0', '#ff9f1c'];
@@ -45,7 +45,7 @@
     for (const s of segs) {
       const i = s.i;
       if (i % CP === 0) s.gate = true;
-      if (i % 8 === 0) { s.things.push({ kind: 'pylon', off: -1.2, w: 0.06 }); s.things.push({ kind: 'pylon', off: 1.2, w: 0.06 }); }
+      if (i % 8 === 0) { s.things.push({ kind: 'pylon', off: -1.42, w: 0.06 }); s.things.push({ kind: 'pylon', off: 1.42, w: 0.06 }); }
       if (Math.abs(s.curve) > 1.5 && i % 7 === 3) s.things.push({ kind: 'chev', off: -Math.sign(s.curve) * 1.62, w: 0.26, dir: Math.sign(s.curve) });
       if (chance(0.3)) s.things.push({ kind: 'tree', off: (chance(0.5) ? 1 : -1) * rand(1.9, 6), w: 0.22, v: Math.random() });
       if (i % 150 === 75) s.things.push({ kind: 'board', off: (chance(0.5) ? 1 : -1) * 2.3, w: 0.5, v: randi(0, 2) });
@@ -192,10 +192,13 @@
       const out = g.phase === 'out';
 
       // steering eases in so a flick of the stick does not twitch the car
-      g.steer = damp(g.steer, out ? 0 : ctl.mx, 9, dt);
+      g.steer = damp(g.steer, out ? 0 : ctl.mx, 11, dt);
       const dx = dt * 2.3 * sp;
-      g.x += dx * g.steer;
+      // the wheel keeps most of its bite at low speed, so a slow car can still be put back on the road
+      g.x += dt * 2.3 * Math.min(1, 0.12 + sp * 1.15) * (sp > 0.02 ? 1 : 0) * g.steer;
       g.x -= dx * sp * ps.curve * CENTRIFUGAL;
+      // the last of the tarmac is grippy: a car drifting wide is nudged back before it leaves the road
+      if (!out && Math.abs(g.x) > 0.86 && Math.abs(g.x) < 1.08 && g.steer * g.x <= 0.05) g.x -= Math.sign(g.x) * dt * 0.5 * sp;
       g.braking = !out && ctl.alt;
       if (g.braking) g.speed -= BRAKE * dt;
       else if (ctl.fire && !out) g.speed += ACCEL * (1 - sp * 0.35) * dt;
@@ -234,7 +237,7 @@
           else addScore(100);
         }
         car.rel = d;
-        if (d > -SEG * 0.5 && d < SEG * 1.4 && g.speed > car.speed && car.hitT <= 0 && overlap(g.x, CARW, car.off, CARW * 0.92)) {
+        if (d > -SEG * 0.5 && d < SEG * 1.4 && g.speed > car.speed && car.hitT <= 0 && overlap(g.x, CARW * 0.86, car.off, CARW * 0.86)) {
           car.hitT = 1; crashInto(car.speed * 0.55, false);
           car.speed = Math.min(MAX * 0.75, car.speed + MAX * 0.08);
         }
@@ -383,7 +386,7 @@
         bot.lane = best;
       }
       const look = segAt(g.pos + PLAYER_Z + 14 * SEG);
-      ctl.mx = clamp((bot.lane - g.x) * 3.2 + ps.curve * sp * 0.22, -1, 1);
+      ctl.mx = clamp((bot.lane - g.x) * 3.2 + ps.curve * sp * 0.15, -1, 1);
       const sharp = Math.max(Math.abs(look.curve), Math.abs(ps.curve));
       ctl.fire = sp < 1 - Math.max(0, sharp - 2.6) * 0.09;
       ctl.alt = false;

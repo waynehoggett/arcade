@@ -13,6 +13,7 @@
 
   const gfx = AG.gfx = {
     FONT_UI, FONT_DISPLAY,
+    bloomK: 1,           // per-game bloom strength: the bright daylight 3D games turn it down
     get ctx() { return ctx; },
     get scale() { return scale; },
 
@@ -58,7 +59,7 @@
         ctx.globalAlpha = Math.min(0.85, fx.flashA); ctx.fillStyle = fx.flashColor; ctx.fillRect(0, 0, cw, ch);
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       }
-      if (AG.settings.bloom) {
+      if (AG.settings.bloom && gfx.bloomK > 0.01) {
         // halve the frame four times, darken the copies so only bright things survive, add them back on top
         let src = canvas;
         for (let i = 0; i < mips.length; i++) {
@@ -70,9 +71,10 @@
         }
         ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.5; ctx.drawImage(mips[1].c, 0, 0, cw, ch);
-        ctx.globalAlpha = 0.5; ctx.drawImage(mips[2].c, 0, 0, cw, ch);
-        ctx.globalAlpha = 0.45; ctx.drawImage(mips[3].c, 0, 0, cw, ch);
+        const bk = gfx.bloomK;
+        ctx.globalAlpha = 0.5 * bk; ctx.drawImage(mips[1].c, 0, 0, cw, ch);
+        ctx.globalAlpha = 0.5 * bk; ctx.drawImage(mips[2].c, 0, 0, cw, ch);
+        ctx.globalAlpha = 0.45 * bk; ctx.drawImage(mips[3].c, 0, 0, cw, ch);
         ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
       }
       if (!vignette) {
