@@ -12,7 +12,7 @@ and an offline copy. Keyboard works too.
 | 04 | **Sparkrunner** | 2 · 16-bit era | Side-scrolling platformer: double jump, dash, stomp chains, a beacon at the end of each stage |
 | 05 | **Redline Dusk** | 2 | Checkpoint road racer: hills, traffic, close-pass bonuses, a clock to beat |
 | 06 | **Emberkeep** | 2 | Dungeon action: sword combo, dash, bolt and nova through four themed depths (crypt, cistern, frost vault, forge), twelve foes, four three-phase keepers, boons to choose and power-ups to grab |
-| 07 | **Comet Lancer** | 2 | Side-scrolling space shooter: weapon pickups, a charge shot, a boss at the end of each sector |
+| 07 | **Comet Lancer** | 2 | Side-scrolling shooter campaign: eight sectors each with its own scenery, hazards, set piece and multi-phase warden; an armoury of five gun lines and six systems, four ships, three difficulties. Story on the radio (subtitled) |
 | 08 | **Prism Drop** | 2 | Falling-gem puzzler: match four of a colour, build chains, hold back the rising slag |
 | 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon. Weapon crates (chain shot, rockets, mortar, fire lance, maelstrom) chosen from a wheel |
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
