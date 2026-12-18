@@ -102,7 +102,10 @@
   const VOICE_FILES = ['welcome', 'lumen', 'deep', 'torrent', 'spark', 'dusk', 'ember', 'lancer', 'prism', 'brine', 'apex', 'skyline', 'beat'];
   const SAMPLES = { boom: 'sfx-boom', bigBoom: 'sfx-bigboom', power: 'sfx-power', clear: 'sfx-clear', over: 'sfx-over' };
   const src = name => (window.AG_AUDIO && window.AG_AUDIO[name]) || ('audio/' + name + '.mp3');
-  audio.files = MUSIC_FILES.concat(Object.values(SAMPLES), VOICE_FILES.map(v => 'vo-' + v));
+  /* a game may bring more: def.tracks = extra music ids, def.voices = spoken lines (audio/vo-<id>.mp3) for audio.speak() */
+  const extra = key => { const out = []; for (const d of AG.games) { if (key === 'tracks' && d.music && MUSIC_FILES.indexOf(d.music) < 0) out.push(d.music); for (const v of d[key] || []) out.push(v); } return out; };
+  const hasMusic = id => MUSIC_FILES.indexOf(id) >= 0 || extra('tracks').indexOf(id) >= 0;
+  Object.defineProperty(audio, 'files', { get: () => MUSIC_FILES.concat(extra('tracks'), Object.values(SAMPLES), VOICE_FILES.concat(extra('voices')).map(v => 'vo-' + v)) });
   const pools = {};
   function pool(key) {
     let p = pools[key];
@@ -129,16 +132,30 @@
   let voiceEl = null, voiceDuck = 1;
   const speaking = () => !!voiceEl && !voiceEl.paused && !voiceEl.ended;
   audio.say = function (id) {
-    if (!AG.audioFiles || AG.settings.voice === false || VOICE_FILES.indexOf(id) < 0) return;
+    if (!AG.audioFiles || AG.settings.voice === false || (VOICE_FILES.indexOf(id) < 0 && extra('voices').indexOf(id) < 0)) return false;
     const level = sfxLevel();
-    if (!level) return;
+    if (!level) return false;
     if (!voiceEl) { voiceEl = new Audio(); voiceEl.preload = 'auto'; }
     try {
       voiceEl.pause(); voiceEl.src = src('vo-' + id); voiceEl.volume = clamp(level * 1.5, 0, 1);
       const p = voiceEl.play(); if (p && p.then) p.then(() => { audio.lastSaid = id; }, () => {});
-    } catch (e) { /* no voice in this browser: the arcade stays quiet */ }
+    } catch (e) { return false; /* no voice in this browser: the arcade stays quiet */ }
+    return true;
   };
-  audio.hush = function () { if (voiceEl) { try { voiceEl.pause(); } catch (e) { /* ignore */ } } };
+  /* for games: speak one of the game's own lines (listed in def.voices). Silent in attract mode. Returns true if it started;
+     the game should always show the words on screen too, since the voice can be switched off. */
+  audio.speak = function (id) { return AG.demo ? false : audio.say(id); };
+  audio.speaking = speaking;
+  audio.hush = function () { if (voiceEl) { try { voiceEl.pause(); voiceEl.removeAttribute('src'); voiceHeld = false; } catch (e) { /* ignore */ } } };
+  /* the pause menu holds a line mid-sentence and lets it finish afterwards */
+  let voiceHeld = false;
+  audio.holdVoice = function (on) {
+    if (!voiceEl) return;
+    try {
+      if (on && speaking()) { voiceEl.pause(); voiceHeld = true; }
+      else if (!on && voiceHeld) { voiceHeld = false; const p = voiceEl.play(); if (p && p.catch) p.catch(() => {}); }
+    } catch (e) { /* ignore */ }
+  };
 
   /* ---- shared effects, so every game sounds like one cabinet ---- */
   const T = o => audio.tone(o), N = o => audio.noise(o);
@@ -325,7 +342,7 @@
     music.id = id; music.rate = 1; music._step = 0;
     if (ctx) music._next = ctx.currentTime + 0.12;
     if (!music._timer) music._timer = AG.every(tick, 50);
-    music.synth = !AG.audioFiles || !!failed[id] || MUSIC_FILES.indexOf(id) < 0;
+    music.synth = !AG.audioFiles || !!failed[id] || !hasMusic(id);
     for (const d of decks) { d.target = 0; d.speed = 2.5; }
     if (!music.synth) { cur = 1 - cur; start(deck(cur), id, 2); }
   };

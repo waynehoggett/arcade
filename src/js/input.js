@@ -6,6 +6,11 @@
      B, Y, LB, LT         secondary       Menu (Start)  pause
      B                    back in menus   View          full screen
      Y                    settings (arcade screen)
+
+   Games that need more than move / fire / secondary read the buttons one by one from input.btn (held) and
+   input.btnHit (pressed this frame): a b x y lb rb lt rt l3 r3 du dd dl dr, plus the right stick (rx, ry)
+   and how far each trigger is pulled (ltv, rtv, 0..1).
+   Keys for those: Space/Z a, X/Shift b, C x, V y, Q lb, E rb, R lt, T rt, G l3, H r3, I J K L right stick, 1 2 3 4 D-pad.
 */
 (function () {
   const { clamp } = AG.u;
@@ -13,7 +18,7 @@
 
   const KEYMAP = {
     up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'], left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'],
-    fire: ['Space', 'KeyZ', 'KeyJ'], alt: ['KeyX', 'KeyK', 'ShiftLeft', 'ShiftRight'],
+    fire: ['Space', 'KeyZ'], alt: ['KeyX', 'ShiftLeft', 'ShiftRight'],
     confirm: ['Enter', 'NumpadEnter', 'Space'], back: ['Escape', 'Backspace'], pause: ['Escape', 'KeyP'],
     fs: ['KeyF'], settings: ['KeyO'], offline: ['KeyL']
   };
@@ -22,6 +27,12 @@
     fire: [0, 2, 5, 7], alt: [1, 3, 4, 6],
     confirm: [0], back: [1], pause: [9], fs: [8], settings: [3], offline: [2]
   };
+  const BUTTONS = {
+    a: [0, ['Space', 'KeyZ']], b: [1, ['KeyX', 'ShiftLeft', 'ShiftRight']], x: [2, ['KeyC']], y: [3, ['KeyV']],
+    lb: [4, ['KeyQ']], rb: [5, ['KeyE']], lt: [6, ['KeyR']], rt: [7, ['KeyT']], l3: [10, ['KeyG']], r3: [11, ['KeyH']],
+    du: [12, ['Digit1']], dd: [13, ['Digit2']], dl: [14, ['Digit3']], dr: [15, ['Digit4']]
+  };
+  const BNAMES = Object.keys(BUTTONS);
   const BLOCK_DEFAULT = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Backspace']);
 
   const keys = new Set();      // keys held now
@@ -31,6 +42,9 @@
 
   const input = AG.input = {
     mx: 0, my: 0,              // analogue move vector, -1..1
+    rx: 0, ry: 0,              // right stick (keys I J K L)
+    ltv: 0, rtv: 0,            // triggers, 0..1
+    btn: {}, btnHit: {},       // single buttons: held now, pressed this frame
     held, hit, rep,            // per action: held now, pressed this frame, pressed-or-repeating (menus)
     device: 'keys',            // 'keys' or 'pad': whichever was used last, drives the on-screen glyphs
     pad: null, padName: '', padBlocked: false,
@@ -38,6 +52,8 @@
     onDevice: null,            // shell hooks
     onPadPress: null
   };
+
+  BNAMES.forEach(n => { input.btn[n] = input.btnHit[n] = false; });
 
   AG.on(window, 'keydown', e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -121,6 +137,26 @@
       if (hit[a]) { input.anyHit = true; if (viaPad) padPressed = true; }
       if (viaPad) padActive = true;
     }
+    // single buttons, the right stick and the triggers
+    let rx = 0, ry = 0, ltv = 0, rtv = 0;
+    for (const n of BNAMES) {
+      const def = BUTTONS[n];
+      let down = false;
+      for (const c of def[1]) if (keys.has(c) || tapped.has(c)) { down = true; break; }
+      if (!down && gp && btn(gp, def[0])) { down = true; padActive = true; }
+      input.btnHit[n] = down && !input.btn[n];
+      input.btn[n] = down;
+    }
+    if (gp) {
+      rx = gp.axes[2] || 0; ry = gp.axes[3] || 0;
+      const m = Math.hypot(rx, ry), DEAD = 0.22;
+      if (m < DEAD) { rx = 0; ry = 0; } else { const k = Math.min(1, (m - DEAD) / (1 - DEAD)) / m; rx *= k; ry *= k; padActive = true; }
+      ltv = gp.buttons[6] ? gp.buttons[6].value || (gp.buttons[6].pressed ? 1 : 0) : 0;
+      rtv = gp.buttons[7] ? gp.buttons[7].value || (gp.buttons[7].pressed ? 1 : 0) : 0;
+    }
+    if (!rx && !ry) { rx = (keys.has('KeyL') ? 1 : 0) - (keys.has('KeyJ') ? 1 : 0); ry = (keys.has('KeyK') ? 1 : 0) - (keys.has('KeyI') ? 1 : 0); }
+    input.rx = clamp(rx, -1, 1); input.ry = clamp(ry, -1, 1);
+    input.ltv = Math.max(ltv, input.btn.lt && !ltv ? 1 : 0); input.rtv = Math.max(rtv, input.btn.rt && !rtv ? 1 : 0);
     tapped.clear();
 
     // move vector: the stick if it is in use, otherwise D-pad / keys

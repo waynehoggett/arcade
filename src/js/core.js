@@ -53,18 +53,18 @@
   /* ---- saved data (this browser only) ---- */
   const KEY = 'afterglow-arcade.v1';
   const defaults = { music: 7, sfx: 8, musicOn: true, sfxOn: true, rumble: 2, bloom: true, shake: true, autofs: true, prompts: 'xbox', voice: true };
-  let data = { settings: {}, scores: {} };
+  let data = { settings: {}, scores: {}, progress: {} };
   try {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object') data = { settings: parsed.settings || {}, scores: parsed.scores || {} };
+      if (parsed && typeof parsed === 'object') data = { settings: parsed.settings || {}, scores: parsed.scores || {}, progress: parsed.progress || {} };
     }
   } catch (e) { /* storage unavailable: play on without saving */ }
 
   AG.settings = Object.assign({}, defaults, data.settings);
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify({ settings: AG.settings, scores: data.scores })); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(KEY, JSON.stringify({ settings: AG.settings, scores: data.scores, progress: data.progress })); } catch (e) { /* ignore */ }
   }
   AG.saveSettings = save;
   AG.scores = {
@@ -75,5 +75,11 @@
       return false;
     },
     reset() { data.scores = {}; save(); }
+  };
+  /* ---- a game's own saved progress (levels unlocked, medals, upgrades): any plain JSON value per game id ---- */
+  AG.store = {
+    get(id, fallback) { const v = data.progress[id]; return v === undefined ? fallback : JSON.parse(JSON.stringify(v)); },
+    set(id, value) { data.progress[id] = value; save(); },
+    reset() { data.progress = {}; save(); }
   };
 })();

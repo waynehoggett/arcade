@@ -17,8 +17,9 @@ and an offline copy. Keyboard works too.
 | 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon |
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
+| 12 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
 
-Volume 3 is drawn in low-poly 3D with WebGL2. Still on the list for it: an anti-grav racer and an arena shooter.
+Volume 3 is drawn in low-poly 3D with WebGL2.
 
 ## Play
 
@@ -95,6 +96,22 @@ A game is an object pushed onto `AG.games` (with a `volume` number for its era) 
 `ai` drives the game when it runs as the menu's attract mode. The 3D games build meshes with `AG.gl3d.geo()`,
 render between `AG.gl3d.begin()` and `AG.gl3d.blit(ctx)`, then draw their HUD on the same 2D canvas; a game
 can set `bloom` (0 to 1) to scale the glow pass.
+
+For larger games:
+
+- **Whole pad.** `ctl` also carries `rx, ry` (right stick), `lt, rt` (trigger pull, 0 to 1), and `ctl.pad.<name>`
+  (held) / `ctl.hit.<name>` (pressed this frame) for `a b x y lb rb lt rt l3 r3 du dd dl dr`. Control prompts on
+  the arcade screen can use the tokens `stick stickY A B X Y LB RB LT2 RT2 RS DPAD L3 R3` (`RT`/`LT` are the
+  older "fire"/"secondary" prompts). In attract mode everything in `ctl` is cleared before `ai()` runs.
+- **Saved progress.** `AG.store.get(id, fallback)` / `AG.store.set(id, value)` keep any plain JSON value per game
+  (levels unlocked, medals, upgrades) beside the settings and scores.
+- **Voice and extra music.** A definition can list `voices: ['xx-brief-1', ...]` (files `src/audio/vo-<id>.mp3`)
+  and `tracks: ['xx-boss', ...]` (extra music files). `AG.audio.speak(id)` plays a line (never in attract mode,
+  returns false if it could not), `AG.audio.speaking()` says whether one is playing, `AG.audio.hush()` stops it.
+  Always show the words on screen as well: the voice can be switched off. The lines to record are kept as
+  `src/voice/<game id>.json`: `[{ "id": "xx-brief-1", "who": "narrator", "text": "..." }]`.
+- **Custom shading.** `AG.gl3d.material(glsl)`, `AG.gl3d.texture(w, h, floats)` and `AG.gl3d.drawWith(material,
+  mesh, matrix, { u, tex, alpha, soft })` draw a mesh with its own fragment shader (see Brinebound's sea).
 
 ## Fonts
 

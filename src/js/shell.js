@@ -6,7 +6,7 @@
   const input = AG.input, audio = AG.audio, gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx;
   const $ = id => document.getElementById(id);
   const OFFLINE_COPY = !!window.AG_OFFLINE;
-  const VOLUMES = { 1: 'Early console era', 2: '16-bit era', 3: '32-bit era', 4: 'Handheld era' };
+  const VOLUMES = { 1: 'Early console era', 2: '16-bit era', 3: '32-bit era', 4: 'Handheld era', 5: 'Download era' };
 
   // the page's markup lives in a template so the offline copy can be rebuilt from it untouched
   document.body.appendChild($('shell-template').content.cloneNode(true));
@@ -20,7 +20,18 @@
   let dead = false;              // set when this copy of the arcade is shut down to make way for a newer one
   let browsed = false, welcomed = false, tuneT = 0;   // arcade-screen music and announcer
   const BOOT = window.AG_BOOT || null; window.AG_BOOT = null;   // left behind by Reload: what the last copy had selected
-  const ctl = { mx: 0, my: 0, fire: false, alt: false, fireHit: false, altHit: false };
+  /* what a game is handed each frame. The first six are all the early games need; the rest are for games that use
+     the whole pad: rx/ry right stick, lt/rt trigger pull 0..1, pad.<name> held and hit.<name> pressed this frame
+     for a b x y lb rb lt rt l3 r3 du dd dl dr. In attract mode everything is cleared and the game's ai() fills it in. */
+  const BN = ['a', 'b', 'x', 'y', 'lb', 'rb', 'lt', 'rt', 'l3', 'r3', 'du', 'dd', 'dl', 'dr'];
+  const ctl = { mx: 0, my: 0, fire: false, alt: false, fireHit: false, altHit: false, rx: 0, ry: 0, lt: 0, rt: 0, pad: {}, hit: {} };
+  function clearCtl() { ctl.mx = ctl.my = ctl.rx = ctl.ry = ctl.lt = ctl.rt = 0; ctl.fire = ctl.alt = ctl.fireHit = ctl.altHit = false; for (const n of BN) ctl.pad[n] = ctl.hit[n] = false; }
+  function readCtl() {
+    ctl.mx = input.mx; ctl.my = input.my; ctl.fire = input.held.fire; ctl.alt = input.held.alt; ctl.fireHit = input.hit.fire; ctl.altHit = input.hit.alt;
+    ctl.rx = input.rx; ctl.ry = input.ry; ctl.lt = input.ltv; ctl.rt = input.rtv;
+    for (const n of BN) { ctl.pad[n] = input.btn[n]; ctl.hit[n] = input.btnHit[n]; }
+  }
+  clearCtl();
 
   /* ---------- layout: a 16:9 stage, 1rem = 10 stage pixels ---------- */
   function layout() {
@@ -33,7 +44,9 @@
   /* ---------- button prompts: Xbox layout unless the player asks for keyboard ---------- */
   const GLYPH = {
     stick: ['LS', 'Arrows'], stickY: ['LS \u2191\u2193', '\u2191 \u2193'], A: ['A', 'Space'], B: ['B', 'X'],
-    RT: ['RT', 'Space'], LT: ['LT', 'X']
+    RT: ['RT', 'Space'], LT: ['LT', 'X'],
+    // for games that read single buttons (ctl.pad / ctl.hit)
+    RS: ['RS', 'I J K L'], X: ['X', 'C'], Y: ['Y', 'V'], LB: ['LB', 'Q'], RB: ['RB', 'E'], LT2: ['LT', 'R'], RT2: ['RT', 'T'], DPAD: ['D-pad', '1 2 3 4'], L3: ['LS click', 'G'], R3: ['RS click', 'H']
   };
   function applyPrompts() { document.body.dataset.device = AG.settings.prompts === 'keys' ? 'keys' : 'pad'; }
   function hexRgb(h) { const n = parseInt(h.slice(1), 16); return (n >> 16) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255); }
@@ -125,7 +138,7 @@
   }
   function pause() {
     if (state !== 'playing') return;
-    setState('paused'); input.rumbleStop();
+    setState('paused'); input.rumbleStop(); audio.holdVoice(true);
     audio.music.duck = 0.35;
     $('pause-game').textContent = def.title;
     $('pause-reload').hidden = !canReload();
@@ -133,9 +146,9 @@
     openModal('pause', resume);
     sfx.back();
   }
-  function resume() { closeModal(true); setState('playing'); audio.music.duck = 1; sfx.select(); }
+  function resume() { closeModal(true); setState('playing'); audio.music.duck = 1; audio.holdVoice(false); sfx.select(); }
   function quit() {
-    closeModal(true); setState('menu'); input.rumbleStop(); releaseWake();
+    closeModal(true); setState('menu'); input.rumbleStop(); releaseWake(); audio.hush();
     refreshScores(); startDemo();
   }
   function finish() {
@@ -146,7 +159,7 @@
     $('res-score').textContent = fmt(score);
     $('res-best').textContent = fmt(AG.scores.get(def.id));
     $('res-flag').hidden = !isBest || score === 0;
-    audio.music.stop();
+    audio.music.stop(); audio.hush();
     if (isBest && score > 0) sfx.extra(); else sfx.over();
     openModal('results', quit);
   }
@@ -471,8 +484,8 @@
       fx.update(dt);
       if (fx.freeze > 0) fx.freeze -= dt;
       else {
-        if (state === 'menu') { ctl.mx = ctl.my = 0; ctl.fire = ctl.alt = ctl.fireHit = ctl.altHit = false; game.ai(ctl, dt); }
-        else { ctl.mx = input.mx; ctl.my = input.my; ctl.fire = input.held.fire; ctl.alt = input.held.alt; ctl.fireHit = input.hit.fire; ctl.altHit = input.hit.alt; }
+        if (state === 'menu') { clearCtl(); game.ai(ctl, dt); }
+        else readCtl();
         game.update(dt, ctl);
         if (game.over) { if (state === 'menu') startDemo(); else finish(); }
       }
