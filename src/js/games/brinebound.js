@@ -9,9 +9,9 @@
   const MAXS = 17, RANGE = 44, HULL = 6;
   const C = { gold: '#ffd166', red: '#ff4d5e', foam: '#eaf7ff', hull: '#7a4a2a', me: '#f6efe0', sea: '#3fd0e0' };
   const THEMES = [
-    { name: 'Noon', fog: '#7fc4e0', deep: '#0e4f7a', water: '#2498cf', sun: [0.5, 0.75, 0.42], sunCol: '#fff4d6', amb: '#2c3a4c', sky: '#7fa2c4', map: '#1c6f9e' },
-    { name: 'Sundown', fog: '#e89a70', deep: '#1a3a66', water: '#3a78b0', sun: [0.8, 0.45, 0.3], sunCol: '#ffb070', amb: '#3c2d4c', sky: '#8a6a94', map: '#2a5a86' },
-    { name: 'Moonrise', fog: '#1d2d5e', deep: '#0a1c40', water: '#1f5590', sun: [-0.4, 0.75, 0.4], sunCol: '#b9d0ff', amb: '#1d2644', sky: '#3a4f8a', map: '#173a66' }
+    { name: 'Jade Shallows', spray: '#e6f6f0', fog: '#5d8f8c', deep: '#0a3338', shallow: '#3fae8c', foam: '#eafaf0', sun: [0.45, 0.8, 0.36], sunCol: '#ffe8c2', amb: '#22313a', sky: '#5f8088', map: '#14565a' },
+    { name: 'Sundown', spray: '#f6d9c8', fog: '#8a6468', deep: '#11304c', shallow: '#4a9c9e', foam: '#ffeadb', sun: [0.8, 0.42, 0.3], sunCol: '#f2b48c', amb: '#2c2738', sky: '#84627c', map: '#1f4a6a' },
+    { name: 'Moonrise', spray: '#93a9da', fog: '#16264e', deep: '#081a3a', shallow: '#2a7092', foam: '#cfe2ff', sun: [-0.4, 0.75, 0.4], sunCol: '#b4c8ff', amb: '#1a2444', sky: '#32487c', map: '#12305a' }
   ];
   const KINDS = {
     sloop: { hp: 2, r: 3.4, speed: 11.5, turn: 1.5, keep: 20, range: 38, rate: 2.7, balls: 1, score: 300, sail: '#3a3344', scale: 0.86 },
@@ -19,60 +19,196 @@
     boss: { hp: 18, r: 6.2, speed: 6.5, turn: 0.75, keep: 27, range: 48, rate: 3.1, balls: 5, score: 3000, sail: '#1a1a22', scale: 1.6 }
   };
 
+  /* ---------- surfaces shaded per pixel: the ground (above and below the waterline) and the sea ----------
+     Both read the bay's height map (uTex), so the shore, the shallows and the depths line up exactly. */
+  const SURF = `
+  uniform vec3 uDeep, uShallow, uFoam; uniform vec2 uMap;      // uMap: world units per texel, texels across
+  float H(vec2 p) { return texture(uTex, (p / uMap.x + 0.5) / uMap.y).r; }
+  `;
+  const GROUND = G3.material(SURF + `
+  void main() {
+    vec2 p = vW.xz; float e = 1.4, h = H(p);
+    vec3 n = normalize(vec3(H(p - vec2(e, 0.0)) - H(p + vec2(e, 0.0)), 2.0 * e, H(p - vec2(0.0, e)) - H(p + vec2(0.0, e))));
+    float slope = 1.0 - n.y, n1 = fbm(p * 0.33), n2 = fbm(p.yx * 0.83 + 3.0), n3 = fbm(p * 0.07 + 31.0);
+    vec3 sand = mix(vec3(0.60, 0.51, 0.35), vec3(0.74, 0.65, 0.46), n1) * (0.9 + 0.2 * n2);
+    sand *= 0.95 + 0.05 * sin(p.x * 1.1 + p.y * 0.8 + n1 * 7.0);
+    vec3 grass = mix(vec3(0.10, 0.25, 0.10), vec3(0.24, 0.40, 0.14), n1);
+    grass = mix(grass, vec3(0.33, 0.38, 0.13), smoothstep(0.5, 0.75, n3) * 0.6) * (0.62 + 0.76 * n2);
+    vec3 rock = mix(vec3(0.22, 0.22, 0.25), vec3(0.42, 0.40, 0.40), n1) * (0.6 + 0.8 * n2);
+    vec3 col = mix(sand, grass, smoothstep(0.9, 1.8, h + (n1 - 0.5) * 1.1));
+    col = mix(col, rock, smoothstep(0.24, 0.42, slope + (n3 - 0.5) * 0.14) * smoothstep(0.8, 2.0, h));
+    col = mix(col, rock * 1.1, smoothstep(5.6, 7.6, h + n1 * 1.6));
+    col *= mix(0.6, 1.0, smoothstep(0.0, 0.5, h));                 // wet sand at the waterline
+    float d = max(dot(n, uSun), 0.0);
+    vec3 lit = col * (uAmb + uSunCol * d * 0.8 + uSkyCol * (n.y * 0.5 + 0.5) * 0.4);
+    if (h < 0.05) {
+      // the seabed: pale sand with dark weed, rippling light, and colour lost with depth
+      float dep = -h;
+      vec2 wp = p + 14.0 * vec2(noise(p * 0.045 + 2.0), noise(p * 0.045 + 13.0));
+      float weed = smoothstep(0.4, 0.58, noise(wp * 0.07 + 7.0) * 0.62 + noise(wp.yx * 0.16 + 3.0) * 0.38) * smoothstep(0.7, 2.2, dep);
+      vec3 bed = mix(vec3(0.62, 0.57, 0.41), vec3(0.11, 0.22, 0.17), weed) * (0.8 + 0.4 * n2);
+      bed *= 0.94 + 0.06 * sin((p.x + p.y * 0.4) * 2.3 + n1 * 9.0);                    // ripples in the sand
+      vec2 q = p * 0.42; float t = uTime * 0.45;
+      vec2 w2 = 1.7 * vec2(noise(q * 0.7 + t * 0.3), noise(q * 0.7 + 9.0 - t * 0.25));
+      float c1 = noise(q + vec2(t, t * 0.6) + w2), c2 = noise(q * 1.7 - vec2(t * 0.8, t) - w2 * 0.6);
+      float ca = pow(1.0 - abs(c1 - 0.5) * 2.0, 8.0) * 0.7 + pow(1.0 - abs(c2 - 0.5) * 2.0, 10.0) * 0.4;
+      ca *= smoothstep(0.1, 1.0, dep) * exp(-dep * 0.28);
+      vec3 under = bed * (uAmb + uSunCol * (0.5 * max(n.y, 0.0) + ca * 0.62) + uSkyCol * 0.3);
+      under = mix(under * mix(vec3(1.0), uShallow * 1.9, smoothstep(0.0, 1.3, dep)), uDeep, 1.0 - exp(-dep * 0.3));
+      lit = mix(lit, under, smoothstep(-0.05, 0.3, dep));
+    }
+    o = vec4(mix(lit, uFog, fogAt()), 1.0);
+  }`);
+  const SEA = G3.material(SURF + `
+  uniform vec4 uWake[32]; uniform float uWakeN;                 // ship trails: x, z, age 0..1, strength (0 starts a trail)
+  float swell(vec2 p, float t) {
+    // five trains of waves crossing, bent a little so they never line up
+    vec2 q = p + 3.0 * vec2(noise(p * 0.05 + t * 0.02), noise(p * 0.05 + 7.0 - t * 0.02));
+    float s = sin(dot(q, vec2(0.21, 0.12)) + t * 0.9) * 0.30 + sin(dot(q, vec2(-0.13, 0.31)) + t * 1.1) * 0.22 + sin(dot(q, vec2(0.42, -0.27)) + t * 1.5) * 0.16
+            + sin(dot(q, vec2(0.71, 0.52)) + t * 2.1) * 0.10 + sin(dot(q, vec2(-0.93, 0.64)) + t * 2.6) * 0.07;
+    return 0.5 + s * 0.588;
+  }
+  float wakeAt(vec2 p, float gr) {
+    float f = 0.0; int n = int(uWakeN);
+    for (int i = 1; i < 32; i++) {
+      if (i >= n) break;
+      vec4 b = uWake[i]; if (b.w <= 0.0) continue;
+      vec4 a = uWake[i - 1];
+      vec2 ab = b.xy - a.xy, ap = p - a.xy;
+      float hu = dot(ap, ab) / max(dot(ab, ab), 0.0001);
+      if (hu < -0.22 || hu > 1.22) continue;                     // only beside this stretch of the trail (a little overlap closes the bends)
+      float h = clamp(hu, 0.0, 1.0), d = length(ap - ab * hu), age = mix(a.z, b.z, h), fade = 1.0 - age;
+      float arm = smoothstep(0.3 + age * 1.1, 0.0, abs(d - (0.8 + age * 5.4))) * fade * fade * 0.8;
+      float churn = smoothstep(1.05 + age * 1.6, 0.0, d) * fade * fade;
+      f = max(f, (arm * (0.4 + 0.6 * smoothstep(0.3, 0.55, gr)) + churn * (0.2 + 0.8 * smoothstep(0.36, 0.6, gr))) * b.w);
+    }
+    return f;
+  }
+  void main() {
+    vec2 p = vW.xz; float t = uTime, dep = -H(p);
+    if (dep < -0.3) discard;
+    float e = 0.4, a = swell(p, t);
+    vec2 rp = mat2(0.8, 0.6, -0.6, 0.8) * p * 1.1 + vec2(t * 0.5, -t * 0.42);
+    float r0 = noise(rp), rx = noise(rp + vec2(0.6, 0.0)), rz = noise(rp + vec2(0.0, 0.6));
+    vec3 n = normalize(vec3((a - swell(p + vec2(e, 0.0), t)) * 3.4 + (r0 - rx) * 0.3, 1.0, (a - swell(p + vec2(0.0, e), t)) * 3.4 + (r0 - rz) * 0.3));
+    vec3 v = normalize(uEye - vW);
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0), k = 1.0 - exp(-max(dep, 0.0) * 0.36);
+    vec3 light = uAmb * 1.3 + uSunCol * (0.28 + 0.5 * max(dot(n, uSun), 0.0)) + uSkyCol * 0.4;
+    vec3 col = mix(uShallow, uDeep * 1.5, k) * light * (0.82 + 0.36 * a);
+    float alpha = mix(0.12, 0.6, k);
+    vec2 cp = p * 0.02 + vec2(t * 0.008, 0.0);
+    float sky = fres * 0.7 + 0.07 * smoothstep(0.3, 0.8, noise(cp) * 0.7 + noise(cp.yx * 2.3 + 8.0) * 0.3);   // the sky, and drifting cloud, in the surface
+    col = mix(col, uSkyCol * 1.25 + 0.05, sky); alpha = mix(alpha, 1.0, sky * 0.8);
+    float sp = pow(max(dot(reflect(-uSun, n), v), 0.0), 90.0);
+    col += uSunCol * sp * 0.7; alpha = max(alpha, sp * 0.9);
+    float crest = smoothstep(0.74, 0.97, a + (r0 - 0.5) * 0.16);
+    col += (uSkyCol * 0.2 + uSunCol * 0.12) * crest; alpha = max(alpha, crest * 0.5);
+    // foam where the water meets the land: a lapping edge and a broken band just outside it; and the ships' wakes
+    float lap = sin(t * 1.2 + noise(p * 0.21) * 9.0) * 0.5 + 0.5, gr = fbm(p * 0.62 + vec2(t * 0.22, -t * 0.16)) * 1.07;
+    float edge = smoothstep(0.42 + lap * 0.3, 0.05, dep + (gr - 0.5) * 0.4) * (0.72 + 0.28 * smoothstep(0.3, 0.6, gr));
+    float band = smoothstep(0.3, 0.0, abs(dep - (0.95 + lap * 0.55))) * smoothstep(0.44, 0.62, gr) * 0.55;
+    float foam = clamp(edge + band + wakeAt(p, fbm(p.yx * 0.95 + vec2(-t * 0.25, t * 0.2)) * 1.07) * 0.85, 0.0, 1.0);
+    foam *= foam * (3.0 - 2.0 * foam) * 0.25 + 0.75;
+    col = mix(col, uFoam * (uAmb + uSunCol * 0.5 + uSkyCol * 0.3 + 0.1), foam); alpha = mix(alpha, 0.94, foam);
+    col = mix(col, uFog, fogAt());
+    o = vec4(col * alpha * uAlpha, alpha * uAlpha);
+  }`);
+
   /* ---------- meshes shared by every voyage, built on first use ---------- */
   let M = null;
   function shipGeo(g, L, B, masts, castle) {
-    const wood = '#7a4a2a', dark = '#5c351d', trim = '#e0b04a', deck = '#c79a62', iron = '#2b2d36';
-    const st = [[-L * 0.5, B * 0.66, 1.55], [-L * 0.3, B * 0.92, 1.15], [0, B, 1.0], [L * 0.28, B * 0.8, 1.08], [L * 0.5, 0.03, 1.5]];
+    const wood = '#5b3520', dark = '#38200f', plank = '#4a2a18', trim = '#b8862f', deck = '#8c6a44', deck2 = '#7a5a38', iron = '#1d1f26', rope = '#2e2117';
+    // hull: stations from stern to bow as [x, half beam, height of the rail]
+    const st = [[-0.5, 0.56, 1.78], [-0.4, 0.84, 1.42], [-0.22, 1.0, 1.14], [0.04, 1.0, 1.02], [0.24, 0.86, 1.08], [0.39, 0.54, 1.28], [0.5, 0.03, 1.66]].map(q => [q[0] * L, q[1] * B, q[2]]);
     for (let i = 0; i < st.length - 1; i++) {
       const a = st[i], b = st[i + 1];
       for (const s of [1, -1]) {
-        g.quad([a[0], a[2], s * a[1]], [b[0], b[2], s * b[1]], [b[0], -0.8, s * b[1] * 0.32], [a[0], -0.8, s * a[1] * 0.32], i % 2 ? wood : dark);
-        g.quad([a[0], a[2] + 0.3, s * a[1]], [b[0], b[2] + 0.3, s * b[1]], [b[0], b[2], s * b[1]], [a[0], a[2], s * a[1]], trim);
+        // strakes: rail cap, upper planking, a painted wale, lower planking, then the turn of the bilge down to the keel
+        g.quad([a[0], a[2] + 0.34, s * a[1]], [b[0], b[2] + 0.34, s * b[1]], [b[0], b[2], s * b[1]], [a[0], a[2], s * a[1]], trim);
+        g.quad([a[0], a[2], s * a[1]], [b[0], b[2], s * b[1]], [b[0], b[2] - 0.45, s * b[1] * 1.02], [a[0], a[2] - 0.45, s * a[1] * 1.02], i % 2 ? wood : plank);
+        g.paint = 1; g.quad([a[0], a[2] - 0.45, s * a[1] * 1.02], [b[0], b[2] - 0.45, s * b[1] * 1.02], [b[0], b[2] - 0.72, s * b[1] * 1.0], [a[0], a[2] - 0.72, s * a[1] * 1.0], '#c9c9c9'); g.paint = 0;
+        g.quad([a[0], a[2] - 0.72, s * a[1]], [b[0], b[2] - 0.72, s * b[1]], [b[0], 0.0, s * b[1] * 0.82], [a[0], 0.0, s * a[1] * 0.82], i % 2 ? plank : dark);
+        g.quad([a[0], 0.0, s * a[1] * 0.82], [b[0], 0.0, s * b[1] * 0.82], [b[0], -0.95, s * b[1] * 0.2], [a[0], -0.95, s * a[1] * 0.2], dark);
       }
-      g.quad([a[0], a[2], a[1]], [b[0], b[2], b[1]], [b[0], b[2], -b[1]], [a[0], a[2], -a[1]], deck);
+      g.quad([a[0], a[2] - 0.06, a[1]], [b[0], b[2] - 0.06, b[1]], [b[0], b[2] - 0.06, -b[1]], [a[0], a[2] - 0.06, -a[1]], i % 2 ? deck : deck2);
     }
     const s0 = st[0];
-    g.quad([s0[0], s0[2] + 0.3, s0[1]], [s0[0], s0[2] + 0.3, -s0[1]], [s0[0], -0.8, -s0[1] * 0.32], [s0[0], -0.8, s0[1] * 0.32], dark);
-    if (castle) g.box(-L * 0.38, 2.0, 0, L * 0.2, 1.1, B * 1.5, wood, 1, 1, deck);
-    g.rod(L * 0.56, 1.75, 0, 0.1, L * 0.24, 4, dark);
-    for (const cx of [-L * 0.14, L * 0.12]) for (const s of [1, -1]) g.rodZ(cx, 1.42, s * B * 0.95, 0.2, 1.0, 5, iron);
-    const mh = 7.6 + (masts > 1 ? 1.4 : 0);
-    const mast = (mx, h, sw) => {
-      g.cyl(mx, 0.9, 0, 0.17, h, 5, dark, 0.1);
-      g.rodZ(mx + 0.1, h * 0.92, 0, 0.1, sw * 2.1, 4, dark);
-      g.paint = 1;
-      // a billowing square sail: three strips, the middle pushed forward
-      const y0 = 2.9, y1 = h * 0.9, bow = 0.9;
-      const col = [-sw, -sw * 0.35, sw * 0.35, sw], px = [0.25, bow, bow, 0.25];
+    g.quad([s0[0], s0[2] + 0.34, s0[1]], [s0[0], s0[2] + 0.34, -s0[1]], [s0[0], -0.95, -s0[1] * 0.2], [s0[0], -0.95, s0[1] * 0.2], plank);
+    for (const s of [-0.5, 0, 0.5]) g.box(s0[0] - 0.03, 1.05, s * s0[1] * 1.1, 0.06, 0.4, 0.34, '#ffd98a');      // stern lights
+    g.box(s0[0] - 0.25, -0.2, 0, 0.5, 1.5, 0.12, dark);                                                         // rudder
+    if (castle) {
+      g.box(-L * 0.39, 2.25, 0, L * 0.2, 1.15, B * 1.55, wood, 1, 1, deck);
+      for (const s of [1, -1]) g.box(-L * 0.39, 2.35, s * B * 0.79, L * 0.13, 0.34, 0.05, '#ffd98a');
+      g.box(-L * 0.39, 3.0, 0, L * 0.21, 0.3, B * 1.62, trim);
+      g.cyl(-L * 0.5, 2.9, 0, 0.05, 1.0, 4, iron); g.box(-L * 0.5, 4.05, 0, 0.3, 0.36, 0.3, '#ffe9a6');           // stern lantern
+    }
+    g.box(L * 0.02, 1.24, 0, 1.1, 0.3, 0.9, dark, 0.9, 0.9, '#2a1a10');                                          // deck hatch
+    for (const s of [1, -1]) {
+      for (const cx of [-0.3, -0.18, -0.02, 0.12, 0.26]) g.box(cx * L, 0.62, s * B * 0.985, 0.42, 0.34, 0.08, '#120c08');   // gun ports
+      for (let i = 0; i < 7; i++) { const cx = -0.36 + i * 0.105; g.box(cx * L, 1.52, s * B * (0.98 - Math.abs(cx) * 0.75), 0.09, 0.5, 0.09, dark); }   // rail posts
+    }
+    g.box(-L * 0.3, 1.5, 0, 0.16, 0.9, 0.16, dark); g.cyl(-L * 0.3, 1.85, 0, 0.4, 0.1, 8, trim);                 // the wheel
+    g.box(L * 0.3, 1.3, 0, 0.5, 0.36, 0.7, plank); g.rodZ(L * 0.3, 1.55, 0, 0.13, 1.5, 5, dark);                 // windlass
+    for (const q of [[-0.06, 0.5], [0.16, -0.45], [-0.2, -0.3]]) g.cyl(q[0] * L, 1.1, q[1] * B, 0.3, 0.55, 6, '#6a4526', 0.26, '#4a2f1a');   // casks
+    g.rod(L * 0.6, 1.95, 0, 0.1, L * 0.3, 4, dark, 0.05);                                                         // bowsprit
+    const guns = castle ? [-0.24, -0.08, 0.08, 0.22] : [-0.14, 0.1];
+    for (const cx of guns) for (const s of [1, -1]) { g.rodZ(cx * L, 1.36, s * B * 0.96, 0.19, 1.05, 5, iron); g.box(cx * L, 1.2, s * B * 0.62, 0.5, 0.28, 0.5, plank); }
+    const mh = 7.8 + (masts > 1 ? 1.6 : 0);
+    const sail = (mx, y0, y1, sw, bow, shade) => {
+      // a billowing square sail: three strips across, two down, the middle pushed forward
+      const col = [-sw, -sw * 0.36, sw * 0.36, sw], px = [0.2, bow, bow, 0.2], ym = (y0 + y1) / 2;
       for (let k = 0; k < 3; k++) {
-        const ym = (y0 + y1) / 2;
-        g.quad([mx + px[k] * 0.5, y1, col[k]], [mx + px[k + 1] * 0.5, y1, col[k + 1]], [mx + px[k + 1] + 0.2, ym, col[k + 1]], [mx + px[k] + 0.2, ym, col[k]], k === 1 ? '#f2f2f2' : '#ffffff');
-        g.quad([mx + px[k] + 0.2, ym, col[k]], [mx + px[k + 1] + 0.2, ym, col[k + 1]], [mx + px[k + 1] * 0.6, y0, col[k + 1]], [mx + px[k] * 0.6, y0, col[k]], k === 1 ? '#e2e2e2' : '#ededed');
+        g.quad([mx + px[k] * 0.45, y1, col[k] * 0.94], [mx + px[k + 1] * 0.45, y1, col[k + 1] * 0.94], [mx + px[k + 1] + 0.18, ym, col[k + 1]], [mx + px[k] + 0.18, ym, col[k]], k === 1 ? shade[1] : shade[0]);
+        g.quad([mx + px[k] + 0.18, ym, col[k]], [mx + px[k + 1] + 0.18, ym, col[k + 1]], [mx + px[k + 1] * 0.55, y0, col[k + 1] * 0.97], [mx + px[k] * 0.55, y0, col[k] * 0.97], k === 1 ? shade[3] : shade[2]);
       }
-      g.tri([mx, 0.9 + h, 0], [mx - 1.5, 0.9 + h - 0.35, 0.1], [mx, 0.9 + h - 0.7, 0], '#ffffff');
+    };
+    const mast = (mx, h, sw) => {
+      g.cyl(mx, 0.9, 0, 0.19, h, 6, dark, 0.1);
+      g.rodZ(mx + 0.1, 0.9 + h * 0.5, 0, 0.1, sw * 2.15, 4, rope); g.rodZ(mx + 0.1, 0.9 + h * 0.86, 0, 0.08, sw * 1.5, 4, rope);
+      g.cyl(mx, 0.9 + h * 0.54, 0, 0.42, 0.28, 6, plank, 0.5);                                                    // fighting top
+      for (const s of [1, -1]) for (const dx of [-0.9, 0.7]) {                                                     // shrouds
+        const x0 = mx + dx, z0 = s * B * 0.92, y0 = 1.4, x1 = mx, z1 = s * 0.2, y1 = 0.9 + h * 0.54;
+        g.quad([x0 - 0.04, y0, z0], [x0 + 0.04, y0, z0], [x1 + 0.04, y1, z1], [x1 - 0.04, y1, z1], rope);
+      }
+      g.paint = 1;
+      sail(mx, 2.7, 0.9 + h * 0.5, sw, 0.95, ['#f2f2f2', '#e0e0e0', '#d6d6d6', '#c6c6c6']);
+      sail(mx, 0.9 + h * 0.56, 0.9 + h * 0.86, sw * 0.7, 0.6, ['#eaeaea', '#dadada', '#d0d0d0', '#c0c0c0']);
+      g.tri([mx, 0.9 + h, 0], [mx - 1.7, 0.9 + h - 0.3, 0.12], [mx, 0.9 + h - 0.75, 0], '#ffffff');
       g.paint = 0;
     };
-    if (masts > 1) { mast(L * 0.2, mh * 0.86, B * 1.35); mast(-L * 0.16, mh, B * 1.6); }
-    else mast(L * 0.05, mh, B * 1.55);
+    if (masts > 1) { mast(L * 0.21, mh * 0.86, B * 1.35); mast(-L * 0.15, mh, B * 1.6); }
+    else mast(L * 0.04, mh, B * 1.55);
+    // jib between the foremast and the bowsprit
+    const fx_ = masts > 1 ? L * 0.21 : L * 0.04, fh = masts > 1 ? mh * 0.86 : mh;
+    g.paint = 1; g.tri([fx_ + 0.3, 0.9 + fh * 0.8, 0], [L * 0.72, 2.0, 0], [fx_ + 0.9, 2.5, 0.5], '#e6e6e6'); g.paint = 0;
   }
   function buildMeshes() {
     M = {};
     let g = G3.geo(); g.jit = 0.05; shipGeo(g, 9.6, 1.9, 1, false); M.sloop = g.build();
     g = G3.geo(); g.jit = 0.05; shipGeo(g, 10.4, 2.1, 2, true); M.galleon = g.build();
-    // shore fort: a stone drum with battlements and one long gun
-    g = G3.geo(); g.jit = 0.07;
-    g.cyl(0, 0, 0, 3.0, 4.2, 8, '#9aa0aa', 2.6, '#7d838d');
-    for (let i = 0; i < 8; i += 2) { const a = (i + 0.5) / 8 * TAU; g.box(Math.cos(a) * 2.3, 4.6, Math.sin(a) * 2.3, 0.9, 0.9, 0.9, '#a9afb9'); }
-    g.cyl(0, 4.2, 0, 1.2, 1.3, 6, '#6d727c', 0.9);
-    g.rod(2.4, 5.0, 0, 0.42, 3.6, 6, '#2b2d36', 0.32);
-    g.cyl(-0.9, 5.5, 0, 0.08, 3.2, 4, '#5c351d');
-    g.paint = 1; g.quad([-0.9, 8.7, 0], [-2.8, 8.4, 0.2], [-2.8, 7.5, 0.2], [-0.9, 7.6, 0], '#ffffff'); g.paint = 0;
+    // shore fort: a coursed stone drum on a rock footing, battlements, a door, slits, and one long gun
+    g = G3.geo(); g.jit = 0.1;
+    const stone = ['#7b7f88', '#6c7079', '#868a93', '#73777f'];
+    g.cyl(0, -1.2, 0, 4.1, 1.7, 9, '#55585f', 3.5, '#62656d');
+    for (let r = 0; r < 5; r++) g.cyl(0, 0.5 + r * 0.9, 0, 3.1 - r * 0.08, 0.9, 12, stone[r % 4], 3.02 - r * 0.08, stone[(r + 1) % 4]);
+    g.cyl(0, 5.0, 0, 3.25, 0.45, 12, '#8d9199', 3.25, '#5d6068');
+    for (let i = 0; i < 12; i += 2) { const a = (i + 0.5) / 12 * TAU; g.at(Math.cos(a) * 2.85, 5.45, Math.sin(a) * 2.85, -a, 1); g.box(0, 0.42, 0, 0.75, 0.85, 1.15, '#9a9ea6'); }
+    g.at(0, 0, 0, 0, 1);
+    g.box(-3.0, 1.5, 0, 0.3, 2.0, 1.2, '#2c1c12'); g.box(-3.08, 2.65, 0, 0.3, 0.3, 1.5, '#8d9199');
+    for (const a of [1.2, -1.2, 2.4, -2.4]) { g.at(Math.cos(a) * 2.98, 3.2, Math.sin(a) * 2.98, -a, 1); g.box(0, 0, 0, 0.2, 0.95, 0.26, '#15161b'); }
+    g.at(0, 0, 0, 0, 1);
+    g.cyl(0, 5.45, 0, 1.25, 0.9, 8, '#5d6068', 1.0, '#494c53');
+    g.box(1.2, 5.75, 0, 1.5, 0.5, 1.2, '#4a2a17'); g.rod(2.7, 6.2, 0, 0.46, 3.9, 7, '#1f2128', 0.33); g.rod(4.55, 6.2, 0, 0.42, 0.3, 7, '#34363f');
+    g.cyl(-1.0, 6.3, 0, 0.09, 3.6, 4, '#4a2a17');
+    g.paint = 1; g.quad([-1.0, 9.9, 0], [-3.2, 9.55, 0.25], [-3.2, 8.5, 0.25], [-1.0, 8.6, 0], '#ffffff'); g.tri([-3.2, 9.55, 0.25], [-3.9, 9.0, 0.1], [-3.2, 8.5, 0.25], '#e4e4e4'); g.paint = 0;
     M.fort = g.build();
-    g = G3.geo(); g.jit = 0.12;
-    for (let i = 0; i < 9; i++) { const a = i / 9 * TAU, r = 1.2 + (i % 3) * 0.7; g.box(Math.cos(a) * r, 0.5 + (i % 2) * 0.4, Math.sin(a) * r, 1.3, 1 + (i % 3) * 0.5, 1.2, i % 2 ? '#6d727c' : '#868c96', 0.7); }
-    g.cyl(0, 0, 0, 0.1, 6.2, 4, '#5c351d');
-    g.paint = 1; g.quad([0, 6.2, 0], [-2.4, 5.9, 0.2], [-2.4, 4.8, 0.2], [0, 4.9, 0], '#ffffff'); g.paint = 0;
+    g = G3.geo(); g.jit = 0.14;
+    g.cyl(0, -1.2, 0, 4.1, 1.7, 9, '#55585f', 3.5, '#4b4e55');
+    for (let i = 0; i < 12; i++) { const a = i / 12 * TAU, r = 2.9, hgt = 0.6 + ((i * 7) % 5) * 0.55; g.at(Math.cos(a) * r, 0.5, Math.sin(a) * r, -a, 1); g.box(0, hgt / 2, 0, 0.8, hgt, 1.6, stone[i % 4], 0.85); }
+    g.at(0, 0, 0, 0, 1);
+    for (let i = 0; i < 8; i++) { const a = i * 2.4, r = 0.5 + (i % 4) * 0.55; g.box(Math.cos(a) * r, 0.75 + (i % 3) * 0.3, Math.sin(a) * r, 1.2, 0.8 + (i % 2) * 0.5, 1.0, i % 2 ? '#3f4148' : '#5d6068', 0.7); }
+    g.cyl(0.4, 0.5, 0.3, 0.1, 5.4, 4, '#4a2a17');
+    g.paint = 1; g.quad([0.4, 5.9, 0.3], [-2.0, 5.6, 0.5], [-2.0, 4.5, 0.5], [0.4, 4.6, 0.3], '#ffffff'); g.paint = 0;
     M.rubble = g.build();
     g = G3.geo(); g.ball(0, 0, 0, 0.55, '#1d1f27', 6); M.ball = g.build();
     g = G3.geo(); g.disc(0, 0, 0, 1, 10, '#000000'); M.shadow = g.build();
@@ -109,12 +245,13 @@
       else { g.tri([x, 0, z], [x + WS, 0, z], [x, 0, z + WS], '#ffffff'); g.tri([x + WS, 0, z], [x + WS, 0, z + WS], [x, 0, z + WS], '#f6f6f6'); }
     }
     M.water = g.build();
-    M.terrain = null;
+    M.terrain = null; M.props = null; M.hmap = null;
   }
 
   function create() {
     if (G3.ok && !M) buildMeshes();
     const pops = [], banner = new AG.Banner(), parts = new AG.Particles3(520);
+    parts.puffs = true;
     const hg = new Float32Array(NC * NC), nav = new Uint8Array(N * N);
     const fieldP = new Int16Array(N * N), fieldT = new Int16Array(N * N), queue = new Int32Array(N * N);
     const g = {
@@ -222,7 +359,7 @@
       for (let n = 0; n < 400 && g.forts.length < want && cand.length; n++) {
         const c = cand[Math.floor(R() * cand.length)], x = (c.i + 0.5) * TILE, z = (c.j + 0.5) * TILE;
         if (g.forts.some(f => Math.hypot(f.x - x, f.z - z) < 85 - n * 0.15)) continue;
-        g.forts.push({ x, z, y: hAt(x, z) - 0.3, hp: 4 + Math.min(4, v), max: 4 + Math.min(4, v), a: 0, cool: 2 + R() * 2, alive: true, hitT: 0, near: c.near, r: 3.4, smoke: 0 });
+        g.forts.push({ x, z, y: hAt(x, z) - 0.3, vy: 0, hp: 4 + Math.min(4, v), max: 4 + Math.min(4, v), a: 0, cool: 2 + R() * 2, alive: true, hitT: 0, near: c.near, r: 3.4, smoke: 0 });
       }
       // enemy ships, mines and plunder
       g.foes.length = 0; g.mines.length = 0; g.picks.length = 0; g.shots.length = 0; g.kegs.length = 0; g.huntT = 26;
@@ -247,54 +384,89 @@
     }
 
     function landCol(h) {
-      return h < -1.6 ? '#0f3f66' : h < -0.25 ? '#cdbb84' : h < 0.9 ? '#e2cf98' : h < 3 ? '#57a34a' : h < 5.4 ? '#3a8443' : h < 8 ? '#858a94' : '#9da2ab';
+      return h < -1.6 ? '#0c3a40' : h < -0.25 ? '#a8996a' : h < 0.9 ? '#b9a877' : h < 3 ? '#3f7a38' : h < 5.4 ? '#2f6435' : h < 8 ? '#6a6e77' : '#7e828b';
     }
+    /* the bay as it is drawn: the playable height grid with wandering shores, rolling ground and deeper basins.
+       Ships still run aground on hAt; this only shapes what is seen. */
+    let vseed = 1;
+    const vn = (x, z, k) => {
+      const i = Math.floor(x), j = Math.floor(z), u = x - i, v = z - j, a = u * u * (3 - 2 * u), b = v * v * (3 - 2 * v);
+      const hsh = (p, q) => { let n = Math.imul(p * 374761393 + q * 668265263 + (vseed + k) * 982451653, 1274126177); n ^= n >>> 13; n = Math.imul(n, 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
+      return (hsh(i, j) * (1 - a) + hsh(i + 1, j) * a) * (1 - b) + (hsh(i, j + 1) * (1 - a) + hsh(i + 1, j + 1) * a) * b;
+    };
+    function hView(x, z) {
+      const wx = x + (vn(x * 0.075, z * 0.075, 1) - 0.5) * 4.4, wz = z + (vn(x * 0.075 + 40, z * 0.075 + 40, 2) - 0.5) * 4.4;
+      let h = hAt(clamp(wx, 0, SIZE - 0.01), clamp(wz, 0, SIZE - 0.01));
+      if (h > 0.5) h += (vn(x * 0.12, z * 0.12, 3) + vn(x * 0.3, z * 0.3, 4) * 0.5 - 0.75) * Math.min(2.6, (h - 0.5) * 0.9);
+      else if (h < -1.3) h -= clamp((-1.3 - h) / 1.2, 0, 1) * (0.2 + Math.pow(vn(x * 0.028, z * 0.028, 5), 1.6) * 5 + vn(x * 0.11, z * 0.11, 6) * 0.9);
+      return h;
+    }
+    const TS = 5, TN = N * TS + 1, TCELL = TILE / TS;
     function buildTerrain(R) {
+      vseed = (g.seed + g.voyage * 131) | 0;
       // 2D chart for the corner map
       g.mini = gfx.layer(N * 5, N * 5, (c) => {
         c.fillStyle = g.theme.map; c.fillRect(0, 0, N * 5, N * 5);
         for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
           const h = hAt((i + 0.5) * TILE, (j + 0.5) * TILE);
-          if (h > -0.3) { c.fillStyle = h < 0.9 ? '#e3d29a' : h < 5.4 ? '#4f9d4d' : '#8d929c'; c.fillRect(i * 5, j * 5, 5, 5); }
+          if (h > -0.3) { c.fillStyle = h < 0.9 ? '#c9b983' : h < 5.4 ? '#3f8340' : '#7c818b'; c.fillRect(i * 5, j * 5, 5, 5); }
         }
       });
       if (!G3.ok) return;
-      const t = G3.geo(); t.jit = 0.06;
-      const S = 2, HN = N * S, hh = new Float32Array((HN + 1) * (HN + 1)), cs = TILE / S;
-      for (let j = 0; j <= HN; j++) for (let i = 0; i <= HN; i++) {
-        let h = hAt(Math.min(i * cs, SIZE - 0.01), Math.min(j * cs, SIZE - 0.01));
-        if (h > 0.4 && (i % S || j % S)) h += (R() - 0.5) * Math.min(1.4, h * 0.45);
-        hh[j * (HN + 1) + i] = h;
-      }
+      // the height map the ground and the sea are shaded from
+      const hm = new Float32Array(TN * TN);
+      for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) hm[j * TN + i] = hView(i * TCELL, j * TCELL);
+      M.hmap = G3.texture(TN, TN, hm, M.hmap);
+      const hv = (x, z) => {
+        const fx_ = clamp(x / TCELL, 0, TN - 1.001), fz = clamp(z / TCELL, 0, TN - 1.001), i = Math.floor(fx_), j = Math.floor(fz), u = fx_ - i, v = fz - j, k = j * TN + i;
+        return (hm[k] + (hm[k + 1] - hm[k]) * u) * (1 - v) + (hm[k + TN] + (hm[k + TN + 1] - hm[k + TN]) * u) * v;
+      };
+      g.hv = hv;
+      const t = G3.geo();
+      const S = 3, HN = N * S, cs = TILE / S, hh = new Float32Array((HN + 1) * (HN + 1));
+      for (let j = 0; j <= HN; j++) for (let i = 0; i <= HN; i++) hh[j * (HN + 1) + i] = hv(i * cs, j * cs);
       for (let j = 0; j < HN; j++) for (let i = 0; i < HN; i++) {
         const h00 = hh[j * (HN + 1) + i], h10 = hh[j * (HN + 1) + i + 1], h01 = hh[(j + 1) * (HN + 1) + i], h11 = hh[(j + 1) * (HN + 1) + i + 1];
         const x = i * cs, z = j * cs, a = [x, h00, z], b = [x + cs, h10, z], c = [x + cs, h11, z + cs], d = [x, h01, z + cs];
         if ((i + j) & 1) { t.tri(a, b, c, landCol((h00 + h10 + h11) / 3)); t.tri(a, c, d, landCol((h00 + h11 + h01) / 3)); }
         else { t.tri(a, b, d, landCol((h00 + h10 + h01) / 3)); t.tri(b, c, d, landCol((h10 + h11 + h01) / 3)); }
       }
-      // palms, rocks and huts
-      for (let n = 0; n < 420; n++) {
-        const x = (2 + R() * (N - 4)) * TILE, z = (2 + R() * (N - 4)) * TILE, h = hAt(x, z);
-        if (h > 0.7 && h < 5 && R() < 0.7) {
-          const th = 3.2 + R() * 2.4, lean = (R() - 0.5) * 1.2;
-          t.at(x, h - 0.2, z, R() * TAU, 0.8 + R() * 0.5);
-          t.quad([-0.22, 0, 0], [0.22, 0, 0], [lean + 0.14, th, 0], [lean - 0.14, th, 0], '#8a6a3c'); t.quad([0, 0, -0.22], [0, 0, 0.22], [lean, th, 0.14], [lean, th, -0.14], '#75572f');
-          for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + 0.3; t.tri([lean, th, 0], [lean + Math.cos(a) * 2.3, th - 0.7, Math.sin(a) * 2.3], [lean + Math.cos(a + 0.6) * 1.6, th + 0.25, Math.sin(a + 0.6) * 1.6], k % 2 ? '#2f8f45' : '#3fae55'); }
-          t.at(0, 0, 0, 0, 1);
-        } else if (h > -1.4 && h < 0.2 && R() < 0.35) {
-          t.at(x, h - 0.5, z, R() * TAU, 0.8 + R() * 1.4); t.box(0, 0.7, 0, 1.8, 1.6, 1.5, '#7d838d', 0.55, 0.6); t.at(0, 0, 0, 0, 1);
-        } else if (h > 1 && h < 2.6 && R() < 0.1) {
-          t.at(x, h - 0.2, z, R() * TAU, 1); t.box(0, 0.9, 0, 2.6, 1.8, 2.2, '#d8b98a'); t.box(0, 2.4, 0, 3.2, 1.3, 2.8, '#b5533c', 0.1, 0.9); t.at(0, 0, 0, 0, 1);
+      M.terrain = t.build(M.terrain);
+      // what stands on it: palms, broadleaf trees, boulders, huts, and wrecks lying in the deeper water
+      const q = G3.geo(); q.jit = 0.1;
+      for (let n = 0; n < 900; n++) {
+        const x = (2 + R() * (N - 4)) * TILE, z = (2 + R() * (N - 4)) * TILE, h = hv(x, z), roll = R();
+        if (h > 0.7 && h < 2.6 && roll < 0.55) {
+          const th = 3.4 + R() * 2.6, lean = (R() - 0.5) * 1.4;
+          q.at(x, h - 0.2, z, R() * TAU, 0.8 + R() * 0.5);
+          for (let k = 0; k < 3; k++) { const y0 = th * k / 3, y1 = th * (k + 1) / 3, l0 = lean * (k / 3) * (k / 3), l1 = lean * ((k + 1) / 3) * ((k + 1) / 3); q.quad([l0 - 0.2, y0, 0], [l0 + 0.2, y0, 0], [l1 + 0.15, y1, 0], [l1 - 0.15, y1, 0], k % 2 ? '#6b5230' : '#7a5f38'); q.quad([l0, y0, -0.2], [l0, y0, 0.2], [l1, y1, 0.15], [l1, y1, -0.15], '#5c4628'); }
+          for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + 0.3, r = 2.5, c0 = Math.cos(a), s0 = Math.sin(a), c1 = Math.cos(a + 0.42), s1 = Math.sin(a + 0.42); q.tri([lean, th, 0], [lean + c0 * r * 0.55, th + 0.35, s0 * r * 0.55], [lean + c1 * r * 0.55, th + 0.2, s1 * r * 0.55], k % 2 ? '#2a7a3a' : '#33903f'); q.tri([lean + c0 * r * 0.55, th + 0.35, s0 * r * 0.55], [lean + c0 * r, th - 0.9, s0 * r], [lean + c1 * r * 0.55, th + 0.2, s1 * r * 0.55], k % 2 ? '#226a31' : '#2b7f38'); }
+          q.at(0, 0, 0, 0, 1);
+        } else if (h > 1.6 && h < 5.2 && roll < 0.7) {
+          const sc = 0.9 + R() * 0.9;
+          q.at(x, h - 0.2, z, R() * TAU, sc);
+          q.cyl(0, 0, 0, 0.28, 1.6, 5, '#4d3a22', 0.2);
+          q.ball(0, 2.5, 0, 1.7, R() < 0.5 ? '#1f5a2c' : '#276b30', 6, 1.3); q.ball(0.9, 2.0, 0.5, 1.1, '#2d7636', 5, 0.9); q.ball(-0.7, 2.1, -0.6, 1.0, '#1b4f27', 5, 0.8);
+          q.at(0, 0, 0, 0, 1);
+        } else if (h > -1.6 && h < 0.3 && roll < 0.3) {
+          q.at(x, h - 0.5, z, R() * TAU, 0.8 + R() * 1.5); q.box(0, 0.7, 0, 1.8, 1.6, 1.5, '#5d6068', 0.55, 0.6, '#6f737b'); q.box(1.1, 0.4, 0.5, 1.0, 0.9, 0.9, '#4b4e55', 0.6); q.at(0, 0, 0, 0, 1);
+        } else if (h > 1 && h < 2.4 && roll < 0.06) {
+          q.at(x, h - 0.2, z, R() * TAU, 1); q.box(0, 0.9, 0, 2.6, 1.8, 2.2, '#b99c72'); q.box(0, 2.4, 0, 3.3, 1.3, 2.9, '#8f4433', 0.1, 0.92); q.box(1.32, 0.7, 0, 0.06, 1.2, 0.7, '#2c1c12'); q.at(0, 0, 0, 0, 1);
+        } else if (h < -3.4 && roll < 0.035) {
+          // a wreck on the seabed, heeled over
+          q.at(x, h + 0.5, z, R() * TAU, 1.1 + R() * 0.5);
+          q.box(0, 0.3, 0, 8, 1.4, 2.6, '#2e2118', 0.7, 0.5, '#3a2a1e'); q.box(-3.2, 1.1, 0, 1.6, 1.0, 2.2, '#32241a');
+          q.quad([0.5, 0.9, 0], [0.8, 0.9, 0], [3.4, 3.2, 1.6], [3.1, 3.2, 1.6], '#241a12'); q.at(0, 0, 0, 0, 1);
         }
       }
-      M.terrain = t.build(M.terrain);
+      M.props = q.build(M.props);
     }
 
     /* ---------- helpers ---------- */
     function addScore(n, x, z, label, col) { g.score += n; if (x !== undefined) pops.push({ x, y: 3, z, str: (label ? label + ' ' : '') + '+' + AG.u.fmt(n), color: col || '#fff', t: 0 }); if (pops.length > 30) pops.shift(); }
     function splash(x, z, big) {
-      parts.burst(x, 0.3, z, C.foam, big ? 22 : 12, big ? 13 : 9, { up: 1.3, life: 0.8, size: big ? 0.7 : 0.5, g: -26 });
-      parts.add({ x, y: 0.3, z, color: C.foam, life: 0.7, size: 0.8, grow: big ? 7 : 4, alpha: 0.35, drag: 0 });
+      parts.burst(x, 0.3, z, g.theme.spray, big ? 22 : 12, big ? 13 : 9, { up: 1.3, life: 0.8, size: big ? 0.7 : 0.5, g: -26 });
+      parts.add({ x, y: 0.3, z, color: g.theme.spray, life: 0.7, size: 0.8, grow: big ? 7 : 4, alpha: 0.3, drag: 0 });
     }
     function boom(x, y, z, big) {
       parts.burst(x, y, z, '#ffb347', big ? 26 : 14, big ? 18 : 12, { colors: ['#ffd166', '#ff7a3d', '#fff1c1'], life: 0.55, size: big ? 0.9 : 0.6, add: true, g: -8 });
@@ -409,7 +581,7 @@
         if (shore(p, 3.2)) { if (p.speed > 9) { sfx.bump(); AG.input.rumble(0.5, 0.3, 120); fx.shake(0.15); } p.speed *= Math.exp(-4 * dt); }
         // wake
         p.wake -= dt * p.speed;
-        if (p.wake <= 0) { p.wake = 0.55; for (const s of [1, -1]) parts.add({ x: p.x - Math.cos(p.a) * 4.4 + Math.sin(p.a) * s * 1.1, y: 0.25, z: p.z - Math.sin(p.a) * 4.4 - Math.cos(p.a) * s * 1.1, vx: Math.sin(p.a) * s * 1.8, vz: -Math.cos(p.a) * s * 1.8, color: C.foam, life: 1.6, size: 0.28, grow: 0.45, alpha: 0.3, drag: 0.5 }); }
+        if (p.wake <= 0 && g.flat) { p.wake = 0.55; for (const s of [1, -1]) parts.add({ x: p.x - Math.cos(p.a) * 4.4 + Math.sin(p.a) * s * 1.1, y: 0.25, z: p.z - Math.sin(p.a) * 4.4 - Math.cos(p.a) * s * 1.1, vx: Math.sin(p.a) * s * 1.8, vz: -Math.cos(p.a) * s * 1.8, color: C.foam, life: 1.6, size: 0.28, grow: 0.45, alpha: 0.3, drag: 0.5 }); }
 
         // cannons: nearest target in range, led by its motion; straight ahead otherwise
         if (ctl.fire && p.cool <= 0) {
@@ -464,7 +636,7 @@
         e.hitT = Math.max(0, e.hitT - dt);
         if (e.sink) {
           e.sink += dt;
-          if (chance(dt * 14)) parts.add({ x: e.x + rand(-2, 2), y: 0.3, z: e.z + rand(-2, 2), vy: 2, color: C.foam, life: 0.8, size: 0.4, grow: 1, alpha: 0.5 });
+          if (chance(dt * 14)) parts.add({ x: e.x + rand(-2, 2), y: 0.3, z: e.z + rand(-2, 2), vy: 2, color: g.theme.spray, life: 0.8, size: 0.4, grow: 1, alpha: 0.5 });
           if (e.sink > 2) g.foes.splice(i, 1);
           continue;
         }
@@ -572,6 +744,35 @@
 
       g.camX = damp(g.camX, p.x + Math.cos(p.a) * p.speed * 0.35, 3.5, dt);
       g.camZ = damp(g.camZ, p.z + Math.sin(p.a) * p.speed * 0.35, 3.5, dt);
+      wakes(dt);
+    }
+
+    /* ---------- wakes: each ship leaves a trail of points the sea shader turns into foam ---------- */
+    const WAKE = new Float32Array(128); let wakeN = 0;
+    function trail(o, dt, gap, life, max, stern) {
+      const tr = o.trail || (o.trail = []), sx = o.x - Math.cos(o.a) * stern, sz = o.z - Math.sin(o.a) * stern;
+      for (const q of tr) q.t += dt / life;
+      while (tr.length && tr[tr.length - 1].t >= 1) tr.pop();
+      const h = tr[0];
+      if (h && Math.hypot(h.x - sx, h.z - sz) > 30) tr.length = 0;
+      if (!tr.length || Math.hypot(tr[0].x - sx, tr[0].z - sz) > gap) { tr.unshift({ x: sx, z: sz, t: 0, k: clamp(Math.abs(o.speed) / 9, 0, 1) }); if (tr.length > max) tr.pop(); }
+      o.sx_ = sx; o.sz_ = sz;
+    }
+    function packWake(o) {
+      const tr = o.trail; if (!tr || !tr.length || wakeN + tr.length + 1 > 32) return;
+      let i = wakeN * 4;
+      WAKE[i] = o.sx_; WAKE[i + 1] = o.sz_; WAKE[i + 2] = 0; WAKE[i + 3] = 0; i += 4;
+      for (const q of tr) { WAKE[i] = q.x; WAKE[i + 1] = q.z; WAKE[i + 2] = q.t; WAKE[i + 3] = Math.max(0.02, q.k); i += 4; }
+      wakeN += tr.length + 1;
+    }
+    function wakes(dt) {
+      wakeN = 0;
+      if (!p.dead) { trail(p, dt, 3.6, 3.0, 13, 4.2); packWake(p); } else if (p.trail) p.trail.length = 0;
+      for (const e of g.foes) {
+        if (e.sink) { if (e.trail) e.trail.length = 0; continue; }
+        trail(e, dt, 4.5, 2.4, 5, 4.2 * e.K.scale);
+        if (Math.abs(e.x - g.camX) < 75 && Math.abs(e.z - g.camZ) < 60) packWake(e);
+      }
     }
 
     /* ---------- drawing ---------- */
@@ -581,18 +782,34 @@
       if (sinkT) { y -= sinkT * 2.6; r += sinkT * 0.55; pitch += sinkT * 0.2; }
       G3.draw(mesh, G3.at(o.x, y, o.z, o.a, pitch, r, scale), { tint: flash ? '#ffffff' : sail, emis: flash ? 0.7 : 0 });
     }
-    const RING = { tint: C.red, emis: 1, alpha: 0.8 }, SHADOW = { alpha: 0.3, emis: 1 }, WATER = { tint: '#fff', wave: 0.24, spec: 0.5, alpha: 0.78 }, GLOW = { tint: C.gold, emis: 1, alpha: 0.9 };
+    const RING = { tint: C.red, emis: 1, alpha: 0.8 }, SHADOW = { alpha: 0.3, emis: 1 }, HULLSHADE = { alpha: 0.2, emis: 1, nodepth: true }, WATER = { tint: '#fff', wave: 0.24, spec: 0.5, alpha: 0.78 }, GLOW = { tint: C.gold, emis: 1, alpha: 0.9 };
+    const SU = { uDeep: '#000', uShallow: '#000', uFoam: '#fff', uMap: [TCELL, TN] }, GROUND_O = { u: SU, tex: null }, SEA_O = { u: SU, tex: null, wave: 0.1, soft: true, alpha: 1 };
+    SU.uWake = WAKE; SU.uWakeN = 0;
+    let vig = null, res = 1, slow = 0, quick = 0, lastDraw = 0, raises = 2;
 
     function draw(c) {
       const th = g.theme;
-      c.fillStyle = th.deep; c.fillRect(0, 0, W, H);
+      c.fillStyle = th.fog; c.fillRect(0, 0, W, H);
       if (!G3.ok) { G3.unavailable(c); return; }
       eye[0] = g.camX; eye[1] = 60; eye[2] = g.camZ + 45; tgt[0] = g.camX; tgt[1] = 0; tgt[2] = g.camZ - 3;
-      if (!G3.begin({ eye, target: tgt, fov: 42, near: 2, far: 400, sun: th.sun, sunCol: th.sunCol, amb: th.amb, sky: th.sky, fog: th.fog, fogNear: 95, fogFar: 185, time: g.t })) return;
-      G3.draw(M.terrain, null);
+      // if the frames are coming slowly, draw the bay a little smaller and let the screen scale it up
+      const now = performance.now(), ft = now - lastDraw; lastDraw = now;
+      if (ft < 250 && !navigator.webdriver) {
+        if (ft > 21) { slow++; quick = 0; } else { quick++; if (slow > 0 && quick % 4 === 0) slow--; }
+        if (slow > 45 && res > 0.5) { res -= 0.125; slow = 0; }
+        else if (quick > 900 && res < 1 && raises > 0) { res += 0.125; quick = 0; raises--; }
+      }
+      if (!G3.begin({ eye, target: tgt, fov: 42, near: 2, far: 400, sun: th.sun, sunCol: th.sunCol, amb: th.amb, sky: th.sky, fog: th.fog, fogNear: 95, fogFar: 185, time: g.t, res })) return;
+      SU.uDeep = th.deep; SU.uShallow = th.shallow; SU.uFoam = th.foam; GROUND_O.tex = SEA_O.tex = M.hmap;
+      SU.uWakeN = wakeN;
+      const fine = G3.drawWith(GROUND, M.terrain, null, GROUND_O);
+      g.flat = !fine;
+      if (!fine) G3.draw(M.terrain, null);
+      G3.draw(M.props, null);
       for (const f of g.forts) {
-        if (f.alive) G3.draw(M.fort, G3.at(f.x, f.y, f.z, f.a, 0, 0, 1.15), { tint: C.red, emis: f.hitT > 0 ? 0.7 : 0 });
-        else G3.draw(M.rubble, G3.at(f.x, f.y, f.z, 0.4, 0, 0, 1.15), { tint: C.me });
+        if (!f.vy) f.vy = (g.hv ? g.hv(f.x, f.z) : f.y + 0.3) - 0.2;
+        if (f.alive) G3.draw(M.fort, G3.at(f.x, f.vy, f.z, f.a, 0, 0, 1.15), { tint: C.red, emis: f.hitT > 0 ? 0.7 : 0 });
+        else G3.draw(M.rubble, G3.at(f.x, f.vy, f.z, 0.4, 0, 0, 1.15), { tint: C.me });
       }
       for (const e of g.foes) drawShip(e.kind === 'sloop' ? M.sloop : M.galleon, e, e.K.scale, e.K.sail, e.sink, e.hitT > 0.12);
       if (!p.dead && (p.inv <= 0 || Math.sin(g.t * 30) > -0.3)) drawShip(M.sloop, p, 1, C.me, 0, false);
@@ -608,14 +825,22 @@
         G3.draw(M.beacon, G3.at(g.exit.x, 0.2 + Math.sin(g.t * 1.5) * 0.15, g.exit.z, 0, 0, Math.sin(g.t * 1.2) * 0.06, 1.3), { emis: g.exitOpen ? 0.5 : 0 });
         if (g.exitOpen) { GLOW.alpha = 0.55 + Math.sin(g.t * 5) * 0.3; G3.draw(M.ring, G3.at(g.exit.x, 0.5, g.exit.z, g.t, 0, 0, 7), GLOW); }
       }
-      WATER.tint = th.water;
-      G3.draw(M.water, G3.at(Math.round(g.camX / 9) * 9, 0, Math.round(g.camZ / 9) * 9), WATER);
+      if (!fine || !G3.drawWith(SEA, M.water, G3.at(Math.round(g.camX / 9) * 9, 0, Math.round(g.camZ / 9) * 9), SEA_O)) {
+        WATER.tint = th.shallow;
+        G3.draw(M.water, G3.at(Math.round(g.camX / 9) * 9, 0, Math.round(g.camZ / 9) * 9), WATER);
+      }
+      // each hull darkens the water beside it
+      for (const e of g.foes) if (!e.sink) G3.draw(M.shadow, G3.at(e.x + 1.0, 0.5, e.z + 0.8, e.a, 0, 0, 5.0 * e.K.scale, 1, 1.9 * e.K.scale), HULLSHADE);
+      if (!p.dead) G3.draw(M.shadow, G3.at(p.x + 1.0, 0.5, p.z + 0.8, p.a, 0, 0, 5.0, 1, 1.9), HULLSHADE);
       // marks on the water: shadows under shot in flight, rings where enemy shot will land
       for (const s of g.shots) {
         G3.draw(M.shadow, G3.at(s.x, 0.55, s.z, 0, 0, 0, 0.5 + s.y * 0.05), SHADOW);
         if (!s.mine) { const k = clamp(s.t / s.life, 0, 1); RING.alpha = 0.35 + k * 0.6; G3.draw(M.ring, G3.at(s.tx, 0.6, s.tz, 0, 0, 0, (s.dmg > 1 ? 5 : 2.7) * (1.5 - k * 0.5)), RING); }
       }
       G3.blit(c);
+      // the corners fall away into shade
+      if (!vig) vig = gfx.layer(480, 270, (v) => { const gr = v.createRadialGradient(240, 135, 120, 240, 135, 300); gr.addColorStop(0, 'rgba(4,10,16,0)'); gr.addColorStop(1, 'rgba(4,10,16,0.5)'); v.fillStyle = gr; v.fillRect(0, 0, 480, 270); });
+      c.drawImage(vig, 0, 0, W, H);
       parts.draw(c);
 
       // health pips over damaged enemies and forts
@@ -717,7 +942,7 @@
   }
 
   AG.games.push({
-    id: 'brine', title: 'Brinebound', music: 'brine', volume: 3, bloom: 0.3,
+    id: 'brine', title: 'Brinebound', music: 'brine', volume: 3, bloom: 0.14,
     genre: 'Ship combat adventure',
     tagline: 'Take a sloop into island bays bristling with shore guns. Silence every fort, sink what hunts you, haul in the plunder, then run for the beacon.',
     accent: '#3fd0e0', accent2: '#ffd166',

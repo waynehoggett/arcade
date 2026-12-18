@@ -11,6 +11,7 @@
   const VP = new Float32Array(16), V = new Float32Array(16), P = new Float32Array(16), M = new Float32Array(16), ID = new Float32Array(16);
   ID[0] = ID[5] = ID[10] = ID[15] = 1;
   const cam = { ex: 0, ey: 0, ez: 0, f: 1 };
+  const FR = { n: 0, sun: [0, 1, 0], sunCol: null, amb: null, sky: null, fog: null, fogNear: 80, fogFar: 400, time: 0 };   // this frame's light, for custom materials
   const WHITE = [1, 1, 1];
 
   const VS = `#version 300 es
@@ -43,6 +44,21 @@
     col = mix(col, uFog, fog * fog * (1.0 - uEmis * 0.6));
     o = vec4(col * uAlpha, uAlpha * (1.0 - uAdd));
   }`;
+
+  /* custom materials share the vertex shader and this preamble: the frame's light, one texture, and value noise */
+  const FS_HEAD = `#version 300 es
+  precision highp float;
+  in vec3 vCol; in vec3 vW;
+  uniform vec3 uEye, uSun, uSunCol, uAmb, uSkyCol, uFog; uniform vec2 uFogR;
+  uniform float uTime, uAlpha;
+  uniform sampler2D uTex;
+  out vec4 o;
+  float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+  float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p = mat2(1.62, 1.22, -1.22, 1.62) * p + 17.0; a *= 0.5; } return s; }
+  float fogAt() { float f = clamp((length(uEye - vW) - uFogR.x) / (uFogR.y - uFogR.x), 0.0, 1.0); return f * f; }
+  `;
 
   function compile(type, src) {
     const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
@@ -208,11 +224,11 @@
     geo: () => new Geo(),
     get lost() { return lost || !gl; },
 
-    /* start a frame. o: { eye:[x,y,z], target:[x,y,z], fov (degrees), near, far, sun:[x,y,z], sunCol, amb, sky, fog, fogNear, fogFar, time } */
+    /* start a frame. o: { eye:[x,y,z], target:[x,y,z], fov (degrees), near, far, sun:[x,y,z], sunCol, amb, sky, fog, fogNear, fogFar, time, res (0.5..1: draw at a fraction of full size) } */
     begin(o) {
       if (!gl || lost) return false;
       const gc = AG.gfx.ctx.canvas;
-      const w = Math.min(1920, Math.max(640, gc.width)), h = Math.round(w * H / W);
+      const w = Math.round(Math.min(1920, Math.max(640, gc.width)) * Math.min(1, Math.max(0.4, o.res || 1)) / 2) * 2, h = Math.round(w * H / W);
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       gl.viewport(0, 0, w, h);
       gl.clearColor(0, 0, 0, 0); gl.clearDepth(1); gl.depthMask(true);
@@ -234,6 +250,64 @@
       gl.uniform3fv(U.uFog, rgb(o.fog || '#8fb4d9'));
       gl.uniform2f(U.uFogR, o.fogNear || 80, o.fogFar || 400);
       gl.uniform1f(U.uTime, o.time || 0);
+      FR.n++; FR.sun[0] = s[0] / sl; FR.sun[1] = s[1] / sl; FR.sun[2] = s[2] / sl;
+      FR.sunCol = rgb(o.sunCol || '#fff2d6'); FR.amb = rgb(o.amb || '#2a2f45'); FR.sky = rgb(o.sky || '#3a4a66'); FR.fog = rgb(o.fog || '#8fb4d9');
+      FR.fogNear = o.fogNear || 80; FR.fogFar = o.fogFar || 400; FR.time = o.time || 0;
+      return true;
+    },
+    /* a custom surface: body is GLSL for the fragment shader (it must define main and write o, premultiplied).
+       It can read vW (world position), vCol, the frame's light uniforms, uTex, and call noise(), fbm(), fogAt(). */
+    material(body) { return { body, gen: -1, prog: null, U: null, frame: -1, bad: false }; },
+    /* a single-channel float texture (heights and the like), smoothly filtered. Pass the old one to replace its data. */
+    texture(w, h, data, old) { const t = old || { tex: null, gen: -1 }; t.w = w; t.h = h; t.data = data; t.sent = null; return t; },
+    /* draw a mesh with a custom material. o: { u: { name: number | [..] }, tex, alpha, wave, tint, soft }. False if it cannot. */
+    drawWith(mat, mesh, m, o) {
+      if (!gl || lost || !mesh || !mesh.n || mat.bad) return false;
+      if (mat.gen !== gen) {
+        try {
+          const p = gl.createProgram();
+          gl.attachShader(p, compile(gl.VERTEX_SHADER, VS)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, FS_HEAD + mat.body));
+          gl.bindAttribLocation(p, 0, 'aPos'); gl.bindAttribLocation(p, 1, 'aCol'); gl.bindAttribLocation(p, 2, 'aPaint');
+          gl.linkProgram(p);
+          if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+          mat.prog = p; mat.U = {}; mat.gen = gen; mat.frame = -1;
+        } catch (e) { mat.bad = true; if (window.console) console.warn('material: ' + e.message); return false; }
+      }
+      const loc = n => (n in mat.U ? mat.U[n] : (mat.U[n] = gl.getUniformLocation(mat.prog, n)));
+      gl.useProgram(mat.prog);
+      if (mat.frame !== FR.n) {
+        mat.frame = FR.n;
+        gl.uniformMatrix4fv(loc('uVP'), false, VP); gl.uniform3f(loc('uEye'), cam.ex, cam.ey, cam.ez);
+        gl.uniform3fv(loc('uSun'), FR.sun); gl.uniform3fv(loc('uSunCol'), FR.sunCol); gl.uniform3fv(loc('uAmb'), FR.amb);
+        gl.uniform3fv(loc('uSkyCol'), FR.sky); gl.uniform3fv(loc('uFog'), FR.fog); gl.uniform2f(loc('uFogR'), FR.fogNear, FR.fogFar);
+        gl.uniform1f(loc('uTime'), FR.time); gl.uniform1i(loc('uTex'), 0);
+      }
+      if (mesh.gen !== gen || mesh.sent !== mesh.data) upload(mesh); else gl.bindVertexArray(mesh.vao);
+      gl.uniformMatrix4fv(loc('uM'), false, m || ID);
+      gl.uniform3fv(loc('uTint'), o && o.tint ? rgb(o.tint) : WHITE);
+      gl.uniform1f(loc('uAlpha'), o && o.alpha !== undefined ? o.alpha : 1);
+      gl.uniform1f(loc('uWave'), o && o.wave ? o.wave : 0);
+      if (o && o.u) for (const k in o.u) {
+        const v = o.u[k], l = loc(k);
+        if (l === null) continue;
+        if (typeof v === 'number') gl.uniform1f(l, v); else if (typeof v === 'string') gl.uniform3fv(l, rgb(v));
+        else if (v.length === 2) gl.uniform2fv(l, v); else if (v.length === 3) gl.uniform3fv(l, v); else gl.uniform4fv(l, v);
+      }
+      const t = o && o.tex;
+      if (t) {
+        gl.activeTexture(gl.TEXTURE0);
+        if (t.gen !== gen) { t.tex = gl.createTexture(); t.gen = gen; t.sent = null; }
+        gl.bindTexture(gl.TEXTURE_2D, t.tex);
+        if (t.sent !== t.data) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, t.w, t.h, 0, gl.RED, gl.FLOAT, t.data);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          t.sent = t.data;
+        }
+      }
+      gl.depthMask(!(o && o.soft));
+      gl.drawArrays(gl.TRIANGLES, 0, mesh.n);
+      gl.useProgram(prog);
       return true;
     },
     /* model matrix for position, heading, pitch (nose up), roll (right side down) and scale */
@@ -286,7 +360,19 @@
   /* ---- world-space particles, drawn on the 2D canvas over the 3D frame (spray, smoke, sparks, debris) ---- */
   const PT = { x: 0, y: 0, s: 0, vis: false };
   AG.Particles3 = class {
-    constructor(max) { this.p = []; this.max = max || 500; }
+    constructor(max) { this.p = []; this.max = max || 500; this.puffs = false; this.sprites = {}; }
+    /* a soft round puff in one colour, for smoke and spray (used when this.puffs is set and the particle grows) */
+    puff(color) {
+      let s = this.sprites[color];
+      if (!s) {
+        s = this.sprites[color] = document.createElement('canvas'); s.width = s.height = 64;
+        const k = s.getContext('2d'), gr = k.createRadialGradient(32, 32, 0, 32, 32, 32);
+        gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.45, 'rgba(255,255,255,0.62)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+        k.fillStyle = gr; k.fillRect(0, 0, 64, 64);
+        k.globalCompositeOperation = 'source-in'; k.fillStyle = color; k.fillRect(0, 0, 64, 64);
+      }
+      return s;
+    }
     add(o) {
       if (this.p.length >= this.max) this.p.shift();
       o.t = 0; o.life = o.life || 0.6; o.size = o.size || 0.4; o.vx = o.vx || 0; o.vy = o.vy || 0; o.vz = o.vz || 0;
@@ -325,6 +411,7 @@
         if (r < 0.4 || PT.x < -r || PT.x > W + r || PT.y < -r || PT.y > H + r) continue;
         c.globalCompositeOperation = q.add ? 'lighter' : 'source-over';
         c.globalAlpha = (q.alpha || 1) * (q.add ? k : Math.min(1, k * 2));
+        if (this.puffs && (q.grow || q.add)) { const R = r * (q.add ? 1.7 : 1.5); c.drawImage(this.puff(q.color), PT.x - R, PT.y - R, R * 2, R * 2); continue; }
         c.fillStyle = q.color;
         c.beginPath(); c.arc(PT.x, PT.y, r, 0, Math.PI * 2); c.fill();
       }
