@@ -1,0 +1,9 @@
+[
+  { "id": "quokka", "who": "announcer", "text": "Quokka Trail. Leap, spin and slide across the island." },
+  { "id": "quokka-w1", "who": "narrator", "text": "Saltbush Shallows. Pink lakes, warm sand, and one small quokka with a very big job." },
+  { "id": "quokka-w2", "who": "narrator", "text": "Lighthouse Reach. The lamp is dark, the sea is loud, and Pocket has never been one for turning back." },
+  { "id": "quokka-w3", "who": "narrator", "text": "Karri Night. The tall trees keep their own counsel. Follow the ghost fungus, and mind the owl." },
+  { "id": "quokka-w4", "who": "narrator", "text": "Storm Front. Every opal is home but one last light. Run, little one. Run." },
+  { "id": "quokka-end", "who": "narrator", "text": "The lamp burns again. Ships will find the island, and the island will keep its quokka." },
+  { "id": "quokka-true", "who": "narrator", "text": "Every opal home, every pod sprung. The storm breaks on the rocks, and Pocket, at last, takes a nap." }
+]

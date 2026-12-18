@@ -18,8 +18,9 @@ and an offline copy. Keyboard works too.
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
 | 12 | **Halcyon Rift** | 3 | Anti-gravity circuit racer: eight circuits over four venues, three speed classes, four craft, seven pick-ups, championships and a time trial with ghost |
-| 13 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
-| 14 | **Grove Wardens** | 5 · download era | Tower defence on foot: walk a lantern-bearing warden, plant and grow eight kinds of tower, gather dew; 18 maps in three regions with boss finales, three difficulties, a lore tree of lasting upgrades, narrated |
+| 13 | **Quokka Trail** | 3 | 3D platform adventure starring Pocket the quokka: 16 trails over three worlds with chases and guardians, opals and pods to find, three leaves a trail, moves learned along the way, narrated |
+| 14 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
+| 15 | **Grove Wardens** | 5 · download era | Tower defence on foot: walk a lantern-bearing warden, plant and grow eight kinds of tower, gather dew; 18 maps in three regions with boss finales, three difficulties, a lore tree of lasting upgrades, narrated |
 
 Volume 3 is drawn in low-poly 3D with WebGL2.
 
