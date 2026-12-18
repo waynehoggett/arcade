@@ -8,10 +8,59 @@
   const RUN = 9.4, GRAV = 36, JUMP = 13.8, JUMP2 = 12.2, PR = 0.55, TALL = 1.7;
   const C = { me: '#ffb347', visor: '#7df9ff', chip: '#ffd166', bad: '#ff4d6e', good: '#7dffb0' };
   const THEMES = [
-    { name: 'Midnight', sky: ['#070318', '#2a0f55', '#b0306e'], fog: '#6a2460', wall: ['#1b1740', '#221c4e', '#171338'], top: '#3a3470', rim: '#ff3d9a', win: '#ffd166', sun: [0.3, 0.8, 0.5], sunCol: '#ffd9f0', amb: '#2a2550', skyl: '#5a4a90', moon: '#ffe9f6' },
-    { name: 'First Light', sky: ['#0a1a3a', '#1f5a8a', '#ffb07a'], fog: '#d08a72', wall: ['#1d2f4a', '#243a5a', '#182840'], top: '#3f5f86', rim: '#3df2ff', win: '#fff1c1', sun: [0.7, 0.5, 0.4], sunCol: '#ffd9b0', amb: '#2a3550', skyl: '#6a86a8', moon: '#fff3d0' },
-    { name: 'Stormfront', sky: ['#05060f', '#141c3c', '#3a4a7a'], fog: '#28345a', wall: ['#161b30', '#1c223c', '#12162a'], top: '#343c62', rim: '#b48cff', win: '#7df9ff', sun: [-0.4, 0.8, 0.4], sunCol: '#c8d4ff', amb: '#22283e', skyl: '#4a5a8a', moon: '#dfe8ff' }
+    { name: 'Midnight', sky: ['#070318', '#2a0f55', '#b0306e'], fog: '#5a1f58', wall: ['#1b1740', '#221c4e', '#171338'], top: '#3a3470', rim: '#ff3d9a', win: '#ffd166', sun: [0.3, 0.8, 0.5], sunCol: '#ffd9f0', amb: '#2a2550', skyl: '#5a4a90', moon: '#ffe9f6',
+      win2: '#8fe9ff', glass: '#141033', lit: 0.3, cloud: '#7a2f7c', cloudSh: '#1c0c3a', cloudAmt: 0.5, stars: 1, orb: [0.3, 0.085, -1], rain: 0 },
+    { name: 'First Light', sky: ['#0a1a3a', '#1f5a8a', '#ffb07a'], fog: '#c98a78', wall: ['#1d2f4a', '#243a5a', '#182840'], top: '#3f5f86', rim: '#3df2ff', win: '#fff1c1', sun: [0.7, 0.5, 0.4], sunCol: '#ffd9b0', amb: '#2a3550', skyl: '#6a86a8', moon: '#fff3d0',
+      win2: '#ffc98a', glass: '#1a2c44', lit: 0.16, cloud: '#ffd0a8', cloudSh: '#6a5a86', cloudAmt: 0.55, stars: 0.15, orb: [0.3, 0.07, -1], rain: 0 },
+    { name: 'Stormfront', sky: ['#05060f', '#141c3c', '#3a4a7a'], fog: '#253156', wall: ['#161b30', '#1c223c', '#12162a'], top: '#343c62', rim: '#b48cff', win: '#7df9ff', sun: [-0.4, 0.8, 0.4], sunCol: '#c8d4ff', amb: '#22283e', skyl: '#4a5a8a', moon: '#dfe8ff',
+      win2: '#ffe2a8', glass: '#10152a', lit: 0.24, cloud: '#46557e', cloudSh: '#0c1020', cloudAmt: 0.85, stars: 0, orb: [0.3, 0.3, -1], rain: 1 }
   ];
+
+  /* the city is shaded per pixel: walls get rows of windows, some lit; roofs are poured in panels; everything sinks into the haze below */
+  const CITY = G3.material(`
+  uniform vec3 uWin, uWin2, uGlass; uniform float uLit;
+  float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1.0 - smoothstep(b - w, b + w, x)); }
+  void main() {
+    vec3 toEye = uEye - vW; float dist = length(toEye); vec3 v = toEye / dist, n = normalize(cross(dFdx(vW), dFdy(vW)));
+    if (dot(n, v) < 0.0) n = -n;
+    vec3 light = uAmb + uSunCol * max(dot(n, uSun), 0.0) * 0.72 + uSkyCol * (n.y * 0.5 + 0.5) * 0.36, col;
+    if (abs(n.y) > 0.6) {
+      vec2 sd = abs(fract(vW.xz / 2.4) - 0.5) * 2.4;
+      float seam = 1.0 - smoothstep(0.02, 0.07, 1.2 - max(sd.x, sd.y));
+      float near = clamp(1.0 - dist / 60.0, 0.0, 1.0);
+      col = vCol * (0.84 + 0.3 * fbm(vW.xz * 0.7) + (noise(vW.xz * 7.0) - 0.5) * 0.14 * near) * (1.0 - seam * 0.2 * near) * light;
+    } else {
+      bool xf = abs(n.x) > abs(n.z);
+      float along = xf ? vW.z : vW.x, id = floor((xf ? vW.x : vW.z) * 2.3 + 0.37);
+      vec2 cell = vec2(along / 1.15, vW.y / 2.1), ci = floor(cell), cf = fract(cell), fw = fwidth(cell);
+      float win = band(cf.x, 0.16, 0.84, fw.x) * band(cf.y, 0.2, 0.8, fw.y);
+      float on = step(1.0 - uLit * (0.4 + 1.2 * hash(vec2(ci.y, id))), hash(ci + id * 7.13));
+      vec3 wc = mix(uWin, uWin2, step(0.72, hash(ci * 1.7 + id))) * (0.5 + 0.5 * hash(ci + 3.3));
+      vec3 wall = vCol * (0.84 + 0.3 * fbm(vec2(along * 0.4, vW.y * 0.15))) * light;
+      vec3 glass = mix(uGlass, uFog, pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.55);
+      vec3 pane = mix(glass, wc * (0.62 + 0.38 * cf.y) * (1.0 - 0.3 * step(0.78, hash(ci + 11.0)) * step(cf.y, 0.5)), on);
+      float fade = clamp(max(fw.x, fw.y) * 1.6 - 0.3, 0.0, 1.0);
+      col = mix(mix(wall, pane, win), mix(wall, mix(glass, (uWin + uWin2) * 0.4, uLit * 0.7), 0.42), fade);
+    }
+    col = mix(col, uFog * 0.9, smoothstep(-6.0, -58.0, vW.y) * 0.88);
+    o = vec4(mix(col, uFog, fogAt()), 1.0);
+  }`);
+  /* far below: avenues, and the lights of traffic running along them */
+  const STREET = G3.material(`
+  float beads(float along, float lane, float row) {
+    float a = along / 3.4 + uTime * (1.6 + hash(vec2(row, lane)) * 1.2) * lane + hash(vec2(row, 9.0)) * 40.0;
+    return step(0.5, hash(vec2(floor(a), row * 3.0 + lane))) * smoothstep(0.3, 0.08, abs(fract(a) - 0.5));
+  }
+  void main() {
+    vec2 p = vW.xz, g = p / 24.0, q = abs(fract(g) - 0.5) * 24.0, row = floor(g), side = sign(fract(g) - 0.5);
+    vec3 col = uFog * 0.3;
+    float rz = 1.0 - smoothstep(2.6, 3.4, q.x), rx = 1.0 - smoothstep(2.6, 3.4, q.y);
+    col += uFog * 0.22 * max(rz, rx);
+    float lz = beads(p.y, side.x, row.x) * smoothstep(0.75, 0.25, abs(q.x - 1.3)), lx = beads(p.x, side.y, row.y + 50.0) * smoothstep(0.75, 0.25, abs(q.y - 1.3));
+    vec3 lamp = (side.x > 0.0 ? vec3(1.0, 0.95, 0.8) : vec3(1.0, 0.2, 0.25)) * lz + (side.y > 0.0 ? vec3(1.0, 0.95, 0.8) : vec3(1.0, 0.2, 0.25)) * lx;
+    col = mix(col, uFog, 0.45 + 0.45 * fogAt()) + lamp * (1.0 - fogAt()) * 0.9;
+    o = vec4(col, 1.0);
+  }`);
 
   /* ---------- meshes ---------- */
   let M = null;
@@ -40,12 +89,14 @@
     M.drone = g.build();
     g = G3.geo(); g.paint = 1; g.box(0, 0.55, 0, 1, 0.14, 0.14, '#ffffff'); g.box(0, 1.15, 0, 1, 0.14, 0.14, '#ffffff'); M.beam = g.build();
     g = G3.geo(); g.cyl(0, 0, 0, 0.16, 3.6, 5, '#565e86'); g.cyl(0, 0, 0, 0.5, 0.2, 6, '#39405e'); g.paint = 1; g.ball(0, 3.9, 0, 0.36, '#ffffff', 6); g.paint = 0; M.mast = g.build();
-    M.world = null; M.glow = null;
+    M.world = null; M.glow = null; M.street = null;
   }
 
   function create() {
     if (G3.ok && !M) buildMeshes();
     const pops = [], banner = new AG.Banner(), parts = new AG.Particles3(360);
+    parts.puffs = true;
+    const CU = {}, CO = { u: CU }, SKYO = { cloudLow: 0.03, orbSize: 0.0016 }, NOU = {};
     const g = {
       score: 0, over: false, stage: 0, lives: 4, chips: 0, total: 0, t: 0, phase: 'run', phaseT: 0, theme: THEMES[0], seed: Math.floor(rand(1, 99999)), stageT: 0,
       plats: [], route: [], drones: [], zaps: [], pick: [], crates: [], cps: [], goal: null, endZ: -100, farZ: 0, cp: { x: 0, y: 0, z: 0 }, smashed: 0, stars: null,
@@ -153,13 +204,13 @@
       for (const o of plats) {
         if (o.kind !== 'roof') continue;
         const wall = th.wall[o.col];
-        m.box(o.x, o.y - 30, o.z, o.w, 60, o.d, wall, 1, 1, o === pad ? '#5a6090' : th.top);
+        m.box(o.x, o.y - 42, o.z, o.w, 84, o.d, wall, 1, 1, o === pad ? '#5a6090' : th.top);
         // neon lip around the roof and window bands down the faces
         for (const s of [1, -1]) { gl.box(o.x, o.y - 0.08, o.z + s * o.d / 2, o.w + 0.1, 0.2, 0.12, th.rim); gl.box(o.x + s * o.w / 2, o.y - 0.08, o.z, 0.12, 0.2, o.d + 0.1, th.rim); }
-        for (let k = 1; k < 9; k++) {
-          if (R() < 0.35) continue;
-          const yy = o.y - k * 3.1, wn = Math.max(1, Math.floor(o.w / 1.6));
-          for (let q = 0; q < wn; q++) if (R() < 0.6) gl.box(o.x - o.w / 2 + (q + 0.5) * o.w / wn, yy, o.z + o.d / 2 + 0.03, o.w / wn * 0.55, 0.9, 0.05, th.win);
+        // rooftop plant: vents and a water tank on the bigger roofs, out of the runner's way
+        if (o.w > 9 && o.d > 11 && o !== pad) {
+          const sx = R() < 0.5 ? 1 : -1, bx = o.x + sx * (o.w / 2 - 0.9), bz = o.z - o.d / 2 + 1 + R() * 2;
+          m.box(bx, o.y + 0.45, bz, 1.1, 0.9, 1.5, '#3a4060'); m.box(bx, o.y + 0.95, bz, 1.2, 0.1, 1.6, '#565e86');
         }
         // forward chevrons painted on the larger roofs
         if (o.d > 9 && o.w > 5) for (let k = 0; k < Math.floor(o.d / 6); k++) { const cz = o.z + o.d / 2 - 3 - k * 6; m.tri([o.x - 1.1, o.y + 0.03, cz], [o.x + 1.1, o.y + 0.03, cz], [o.x, o.y + 0.03, cz - 1.3], '#565c8c'); }
@@ -172,9 +223,13 @@
       for (let k = 0; k < 110; k++) {
         const side = R() < 0.5 ? 1 : -1, ax = 15 + R() * 70, cz = 30 + (edge - 110) * R(), w = 6 + R() * 12, top = ax < 26 ? -34 + R() * 26 : -30 + R() * 52;
         m.box(side * ax, top - 40, cz, w, 80, w, th.wall[k % 3], 1, 1, th.top);
-        for (let q = 1; q < 7; q++) if (R() < 0.7) gl.box(side * ax, top - q * 4, cz + w / 2 + 0.05, w * 0.8, 0.8, 0.05, q % 2 ? th.win : th.rim);
+        if (R() < 0.45) { const q = 1 + Math.floor(R() * 4); gl.box(side * ax, top - q * 4, cz + w / 2 + 0.06, w * 0.8, 0.7, 0.05, R() < 0.5 ? th.win : th.rim); gl.box(side * ax - side * (w / 2 + 0.06), top - q * 4 - 4, cz, 0.05, 0.7, w * 0.8, th.rim); }
+        if (R() < 0.5) for (const e of [1, -1]) { gl.box(side * ax, top - 0.05, cz + e * w / 2, w + 0.1, 0.18, 0.1, th.rim); gl.box(side * ax + e * w / 2, top - 0.05, cz, 0.1, 0.18, w + 0.1, th.rim); }
         if (R() < 0.4) m.cyl(side * ax, top, cz, 0.15, 5 + R() * 6, 4, '#565e86');
       }
+      { const s2 = G3.geo(), z0 = 60, z1 = edge - 190, X = 170, Y = -62; s2.quad([-X, Y, z0], [X, Y, z0], [X, Y, z1], [-X, Y, z1], '#000000'); M.street = s2.build(M.street); }
+      Object.assign(CU, { uWin: th.win, uWin2: th.win2, uGlass: th.glass, uLit: th.lit });
+      SKYO.top = th.sky[0]; SKYO.mid = th.sky[1]; SKYO.hor = th.sky[2]; SKYO.cloud = th.cloud; SKYO.cloudSh = th.cloudSh; SKYO.cloudAmt = th.cloudAmt; SKYO.stars = th.stars; SKYO.orb = th.orb; SKYO.orbCol = th.moon;
       M.world = m.build(M.world); M.glow = gl.build(M.glow);
     }
 
@@ -347,17 +402,20 @@
       if (!G3.ok) { G3.unavailable(c); return; }
       eye[0] = g.camX; eye[1] = g.camY + 7.6; eye[2] = g.camZ + 12.5; tgt[0] = g.camX; tgt[1] = g.camY + 1.1; tgt[2] = g.camZ - 7;
       const okGl = G3.begin({ eye, target: tgt, fov: 52, near: 0.5, far: 420, sun: th.sun, sunCol: th.sunCol, amb: th.amb, sky: th.skyl, fog: th.fog, fogNear: 45, fogFar: 150, time: g.t });
-      G3.project(eye[0], eye[1], eye[2] - 3000, PT);
-      const hy = clamp(PT.vis ? PT.y : 200, 60, H - 300);
-      const sky = c.createLinearGradient(0, 0, 0, hy + 160);
-      sky.addColorStop(0, th.sky[0]); sky.addColorStop(0.55, th.sky[1]); sky.addColorStop(1, th.sky[2]);
-      c.fillStyle = sky; c.fillRect(0, 0, W, hy + 160);
-      c.fillStyle = th.fog; c.fillRect(0, hy + 158, W, H - hy);
-      c.drawImage(g.stars, 0, hy - 560);
-      gfx.glow(c, W * 0.72 - g.camX * 6, hy - 150, 200, th.moon, 0.5);
-      c.fillStyle = th.moon; c.beginPath(); c.arc(W * 0.72 - g.camX * 6, hy - 150, 58, 0, TAU); c.fill();
+      c.fillStyle = th.fog; c.fillRect(0, 0, W, H);
       if (!okGl) return;
-      G3.draw(M.world, null);
+      if (!G3.sky(SKYO)) {
+        // a plain painted sky, lined up with the horizon
+        G3.project(eye[0], eye[1], eye[2] - 3000, PT);
+        const hy = clamp(PT.vis ? PT.y : 200, 60, H - 300), sky = c.createLinearGradient(0, 0, 0, hy + 160);
+        sky.addColorStop(0, th.sky[0]); sky.addColorStop(0.55, th.sky[1]); sky.addColorStop(1, th.sky[2]);
+        c.fillStyle = sky; c.fillRect(0, 0, W, hy + 160);
+        c.drawImage(g.stars, 0, hy - 560);
+        gfx.glow(c, W * 0.72 - g.camX * 6, hy - 150, 200, th.moon, 0.5);
+        c.fillStyle = th.moon; c.beginPath(); c.arc(W * 0.72 - g.camX * 6, hy - 150, 58, 0, TAU); c.fill();
+      }
+      if (!G3.drawWith(CITY, M.world, null, CO)) G3.draw(M.world, null);
+      G3.drawWith(STREET, M.street, null, NOU);
       G3.draw(M.glow, null, EM);
       const near = p.z + 16, far = p.z - 130;
       RIM.tint = th.rim;
@@ -372,7 +430,7 @@
       for (const k of g.pick) if (!k.got && k.z < near && k.z > far) G3.draw(M.chip, G3.at(k.x, k.y + Math.sin(g.t * 3 + k.ph) * 0.12, k.z, g.t * 3 + k.ph, 0, 0, 0.62), EM);
       for (const dr of g.drones) if (!dr.dead && dr.z < near && dr.z > far) {
         G3.draw(M.drone, G3.at(dr.x, dr.y + Math.sin(g.t * 4 + dr.ph) * 0.1, dr.z, Math.cos(g.t * dr.sp + dr.ph) > 0 ? 0 : Math.PI, 0, Math.sin(g.t * 6) * 0.08, 1.15));
-        G3.draw(M.shadow, G3.at(dr.x, dr.y - 0.9, dr.z, 0, 0, 0, 0.7), SH);
+        if (!G3.blob(G3.at(dr.x, dr.y - 0.9, dr.z, 0, 0, 0, 1.0), 0.5)) G3.draw(M.shadow, G3.at(dr.x, dr.y - 0.9, dr.z, 0, 0, 0, 0.7), SH);
       }
       for (const zp of g.zaps) if (zp.on && zp.z < near && zp.z > far) { ADD.tint = Math.sin(g.t * 50) > 0 ? '#ffffff' : C.visor; G3.draw(M.beam, G3.at(zp.x, zp.y, zp.z, 0, 0, 0, zp.w - 0.4, 1, 1), ADD); }
       for (const cpt of g.cps) if (cpt.z < near && cpt.z > far) { CP.tint = cpt.got ? C.good : '#ff9f1c'; G3.draw(M.mast, G3.at(cpt.x - 3.2, cpt.y, cpt.z), CP); G3.draw(M.mast, G3.at(cpt.x + 3.2, cpt.y, cpt.z), CP); }
@@ -384,7 +442,7 @@
       if (g.phase !== 'down' || g.phaseT < 1.1) {
         let sy = -1e9;
         for (const o of g.plats) if (!o.gone && Math.abs(p.x - o.x) < o.w / 2 + 0.2 && Math.abs(p.z - o.z) < o.d / 2 + 0.2 && o.y <= p.y + 0.3 && o.y > sy) sy = o.y;
-        if (sy > -1e8) { const k = clamp(1 - (p.y - sy) / 9, 0.35, 1); SH.alpha = 0.45 * k; G3.draw(M.shadow, G3.at(p.x, sy + 0.06, p.z, 0, 0, 0, 0.75 * k + 0.2), SH); SH.alpha = 0.4; }
+        if (sy > -1e8) { const k = clamp(1 - (p.y - sy) / 9, 0.35, 1); if (!G3.blob(G3.at(p.x, sy + 0.06, p.z, 0, 0, 0, (0.75 * k + 0.2) * 1.45), 0.62 * k)) { SH.alpha = 0.45 * k; G3.draw(M.shadow, G3.at(p.x, sy + 0.06, p.z, 0, 0, 0, 0.75 * k + 0.2), SH); SH.alpha = 0.4; } }
         if (p.inv <= 0 || Math.sin(g.t * 34) > -0.2) {
           const face = p.spin > 0 ? p.face + (0.42 - p.spin) * 30 : p.face, sq = 1 - p.squash + clamp(p.vy * 0.008, -0.08, 0.12), k = 1.05;
           const moving = Math.hypot(p.vx, p.vz) > 1 && p.ground, sw = moving ? Math.sin(p.run * 2.2) : p.ground ? 0 : 0.5;
@@ -401,6 +459,14 @@
       }
       G3.blit(c);
       parts.draw(c);
+      if (th.rain) {
+        // rain on the wind, and the odd flicker of far lightning
+        c.strokeStyle = 'rgba(200,215,255,0.22)'; c.lineWidth = 2; c.beginPath();
+        for (let k = 0; k < 70; k++) { const rx = ((k * 277.3 + g.t * (900 + (k % 5) * 90)) % (W + 300)) - 150, ry = ((k * 173.7 + g.t * (1900 + (k % 7) * 130)) % (H + 200)) - 100; c.moveTo(rx, ry); c.lineTo(rx - 14, ry + 46); }
+        c.stroke();
+        const lt = (g.t * 0.37) % 1, fl = (g.t * 0.37 | 0) % 4 === 1 && lt < 0.06 ? 1 - lt / 0.06 : 0;
+        if (fl > 0) { c.fillStyle = 'rgba(190,205,255,' + (fl * 0.16).toFixed(3) + ')'; c.fillRect(0, 0, W, H); }
+      }
       for (const q of pops) {
         G3.project(q.x, q.y, q.z, PT); if (!PT.vis) continue;
         c.globalAlpha = clamp((0.9 - q.t) * 3, 0, 1);
@@ -489,7 +555,7 @@
   }
 
   AG.games.push({
-    id: 'skyline', title: 'Skyline Dash', music: 'skyline', volume: 3, bloom: 0.4,
+    id: 'skyline', title: 'Skyline Dash', music: 'skyline', volume: 3, bloom: 0.3,
     genre: '3D rooftop platformer',
     tagline: 'A courier robot with a parcel to land and a city in the way. Sprint the rooftops, double-jump the gaps, ride the lifts and spin through anything that hums.',
     accent: '#ffb347', accent2: '#7df9ff',

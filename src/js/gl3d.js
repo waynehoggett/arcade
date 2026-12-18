@@ -10,7 +10,7 @@
   let gl = null, prog = null, U = {}, gen = 0, lost = false;
   const VP = new Float32Array(16), V = new Float32Array(16), P = new Float32Array(16), M = new Float32Array(16), ID = new Float32Array(16);
   ID[0] = ID[5] = ID[10] = ID[15] = 1;
-  const cam = { ex: 0, ey: 0, ez: 0, f: 1 };
+  const cam = { ex: 0, ey: 0, ez: 0, f: 1, far: 600 };
   const FR = { n: 0, sun: [0, 1, 0], sunCol: null, amb: null, sky: null, fog: null, fogNear: 80, fogFar: 400, time: 0 };   // this frame's light, for custom materials
   const WHITE = [1, 1, 1];
 
@@ -236,7 +236,8 @@
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.disable(gl.CULL_FACE);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(prog);
-      cam.f = perspective(P, (o.fov || 50) * Math.PI / 180, W / H, o.near || 0.5, o.far || 600);
+      cam.far = o.far || 600;
+      cam.f = perspective(P, (o.fov || 50) * Math.PI / 180, W / H, o.near || 0.5, cam.far);
       cam.ex = o.eye[0]; cam.ey = o.eye[1]; cam.ez = o.eye[2];
       lookAt(V, cam.ex, cam.ey, cam.ez, o.target[0], o.target[1], o.target[2]);
       mul(VP, P, V);
@@ -353,6 +354,55 @@
       AG.gfx.text(c, '3D is not available in this browser', W / 2, H / 2 - 20, 54, '#fff', 'center', 'display');
       AG.gfx.text(c, 'The 32-bit era games need WebGL 2. Try a current Edge or Chrome.', W / 2, H / 2 + 50, 32, '#b9b4d6', 'center', 'ui', 500);
     }
+  };
+  /* ---- two things most 3D games want: a sky to fill the view, and a soft round shadow ---- */
+  const SKY = G3.material(`
+  uniform vec3 uTop, uMid, uHor, uCloud, uCloudSh, uOrb, uOrbCol; uniform float uCloudAmt, uCloudLow, uStars, uOrbSize;
+  void main() {
+    vec3 d = normalize(vW - uEye); float h = d.y;
+    vec3 col = mix(uHor, uMid, smoothstep(0.0, 0.2, h)); col = mix(col, uTop, smoothstep(0.14, 0.7, h));
+    float sd = max(dot(d, uOrb), 0.0);
+    if (uStars > 0.0 && h > 0.0) {
+      vec2 sp = d.xz / (h + 0.4) * 70.0, c = floor(sp);
+      float r = hash(c), tw = 0.7 + 0.3 * sin(uTime * 2.0 + r * 40.0);
+      float star = smoothstep(0.14, 0.0, length(fract(sp) - 0.5 - (vec2(hash(c + 3.0), hash(c + 7.0)) - 0.5) * 0.6)) * step(0.86, r);
+      col += vec3(0.9, 0.95, 1.0) * star * tw * uStars * smoothstep(0.03, 0.3, h);
+    }
+    col += uOrbCol * (pow(sd, 6.0) * 0.16 + pow(sd, 48.0) * 0.4);
+    col = mix(col, uOrbCol * 1.25, smoothstep(1.0 - uOrbSize, 1.0 - uOrbSize * 0.64, sd));
+    if (h > 0.0) {
+      vec2 cp = d.xz / (h + 0.16) * 1.3 + uTime * vec2(0.006, 0.0025);
+      float c1 = fbm(cp * 1.2), c2 = fbm(cp * 3.1 + 5.0);
+      float f = c1 * 0.78 + c2 * 0.26 + noise(cp * 8.0 + 2.0) * 0.07, t0 = 1.02 - uCloudAmt;
+      float dens = smoothstep(t0, t0 + 0.26, f);
+      vec3 cc = mix(uCloud, uCloudSh, clamp(smoothstep(t0 + 0.08, t0 + 0.42, f) * 0.85 + (0.5 - c2) * 0.5, 0.0, 1.0));
+      cc += uOrbCol * pow(sd, 4.0) * 0.4 * (1.0 - dens * 0.5);
+      col = mix(col, cc, dens * smoothstep(0.0, uCloudLow, h) * 0.94);
+    }
+    col = mix(col, uFog, smoothstep(0.035, -0.02, h));
+    o = vec4(col, 1.0);
+  }`);
+  const BLOB = G3.material(`void main() { float a = smoothstep(0.0, 1.0, vCol.r); o = vec4(0.0, 0.0, 0.0, a * uAlpha * (1.0 - fogAt())); }`);
+  const ORB = new Float32Array(3), SKYU = { uOrb: ORB }, SKYO = { u: SKYU }, BLOBO = { alpha: 0.6, soft: true };
+  let dome = null, blob = null;
+  /* fill the view with sky; call it first after begin(). o: { top, mid, hor (zenith to horizon), cloud, cloudSh, cloudAmt 0..1,
+     cloudLow (how near the horizon clouds reach, default 0.1), stars 0..1, orb: [x, y, z] where the sun or moon hangs (default: the light),
+     orbCol (default: the light's colour), orbSize (default 0.0011) }. False if it cannot, so the game can paint its own. */
+  G3.sky = function (o) {
+    if (!gl || lost) return false;
+    if (!dome) { const g = G3.geo(); g.ball(0, 0, 0, 1, '#ffffff', 14); dome = g.build(); }
+    const q = o.orb || FR.sun, l = Math.hypot(q[0], q[1], q[2]) || 1;
+    ORB[0] = q[0] / l; ORB[1] = q[1] / l; ORB[2] = q[2] / l;
+    SKYU.uTop = o.top; SKYU.uMid = o.mid; SKYU.uHor = o.hor; SKYU.uCloud = o.cloud || '#ffffff'; SKYU.uCloudSh = o.cloudSh || '#8090a8';
+    SKYU.uCloudAmt = o.cloudAmt || 0; SKYU.uCloudLow = o.cloudLow || 0.1; SKYU.uStars = o.stars || 0; SKYU.uOrbCol = o.orbCol || FR.sunCol; SKYU.uOrbSize = o.orbSize || 0.0011;
+    return G3.drawWith(SKY, dome, G3.at(cam.ex, cam.ey, cam.ez, 0, 0, 0, cam.far * 0.9), SKYO);
+  };
+  /* a soft round shadow. m places a disc of radius 1 lying on the ground, as G3.at(x, y, z, yaw, pitch, 0, long, 1, wide). False if it cannot. */
+  G3.blob = function (m, alpha) {
+    if (!gl || lost) return false;
+    if (!blob) { const g = G3.geo(), T = Math.PI * 2; for (let q = 0; q < 18; q++) { const a0 = q / 18 * T, a1 = (q + 1) / 18 * T; g._p(0, 0, 0, [1, 1, 1], 1); g._p(Math.cos(a0), 0, Math.sin(a0), [0, 0, 0], 1); g._p(Math.cos(a1), 0, Math.sin(a1), [0, 0, 0], 1); } blob = g.build(); }
+    BLOBO.alpha = alpha === undefined ? 0.6 : alpha;
+    return G3.drawWith(BLOB, blob, m, BLOBO);
   };
   G3.ok = init();
   AG.onShutdown(() => { try { const x = gl && gl.getExtension('WEBGL_lose_context'); if (x) x.loseContext(); } catch (e) { /* ignore */ } gl = null; });

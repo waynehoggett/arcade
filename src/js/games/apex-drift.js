@@ -119,33 +119,6 @@
     a = mix(a, 1.0, hz);
     o = vec4(mix(col, uFog, hz) * a, a);
   }`);
-  const SKY = G3.material(`
-  uniform vec3 uTop, uMid, uHor, uCloud, uCloudSh; uniform float uCloudAmt, uStars;
-  void main() {
-    vec3 d = normalize(vW - uEye); float h = d.y;
-    vec3 col = mix(uHor, uMid, smoothstep(0.0, 0.2, h)); col = mix(col, uTop, smoothstep(0.14, 0.7, h));
-    float sd = max(dot(d, uSun), 0.0);
-    if (uStars > 0.0 && h > 0.0) {
-      vec2 sp = d.xz / (h + 0.4) * 70.0, c = floor(sp);
-      float r = hash(c), tw = 0.7 + 0.3 * sin(uTime * 2.0 + r * 40.0);
-      float star = smoothstep(0.14, 0.0, length(fract(sp) - 0.5 - (vec2(hash(c + 3.0), hash(c + 7.0)) - 0.5) * 0.6)) * step(0.86, r);
-      col += vec3(0.9, 0.95, 1.0) * star * tw * uStars * smoothstep(0.03, 0.3, h);
-    }
-    col += uSunCol * (pow(sd, 6.0) * 0.16 + pow(sd, 48.0) * 0.4);
-    col = mix(col, uSunCol * 1.25, smoothstep(0.9989, 0.9993, sd));
-    if (h > 0.0) {
-      vec2 cp = d.xz / (h + 0.16) * 1.3 + uTime * vec2(0.006, 0.0025);
-      float c1 = fbm(cp * 1.2), c2 = fbm(cp * 3.1 + 5.0);
-      float f = c1 * 0.78 + c2 * 0.26 + noise(cp * 8.0 + 2.0) * 0.07, t0 = 1.02 - uCloudAmt;
-      float dens = smoothstep(t0, t0 + 0.26, f);
-      vec3 cc = mix(uCloud, uCloudSh, clamp(smoothstep(t0 + 0.08, t0 + 0.42, f) * 0.85 + (0.5 - c2) * 0.5, 0.0, 1.0));
-      cc += uSunCol * pow(sd, 4.0) * 0.4 * (1.0 - dens * 0.5);
-      col = mix(col, cc, dens * smoothstep(0.0, 0.1, h) * 0.94);
-    }
-    col = mix(col, uFog, smoothstep(0.035, -0.02, h));
-    o = vec4(col, 1.0);
-  }`);
-  const BLOB = G3.material(`void main() { float a = smoothstep(0.0, 1.0, vCol.r); o = vec4(0.0, 0.0, 0.0, a * uAlpha * (1.0 - fogAt())); }`);
 
   /* ---------- the circuit: a wobbly closed loop, resampled to even steps ---------- */
   function buildTrack(seed) {
@@ -229,11 +202,7 @@
     for (const s of [1, -1]) { g.box(2.2, 0.6, s * 0.6, 0.1, 0.13, 0.42, '#fff3c9'); g.box(-2.27, 0.74, s * 0.55, 0.06, 0.12, 0.6, '#ff2445'); }
     M.lamps = g.build();
     g = G3.geo(); g.disc(0, 0, 0, 1, 12, '#000000'); M.shadow = g.build();
-    g = G3.geo();
-    for (let q = 0; q < 18; q++) { const a0 = q / 18 * TAU, a1 = (q + 1) / 18 * TAU; g._p(0, 0, 0, [1, 1, 1], 1); g._p(Math.cos(a0), 0, Math.sin(a0), [0, 0, 0], 1); g._p(Math.cos(a1), 0, Math.sin(a1), [0, 0, 0], 1); }
-    M.blob = g.build();
     g = G3.geo(); g.paint = 1; g.cyl(0, 0, 0, 0.5, 2.4, 6, '#ffffff', 0); M.flame = g.build();
-    g = G3.geo(); g.ball(0, 0, 0, 1, '#ffffff', 14); M.dome = g.build();
     M.skid = { buf: null, vao: null, n: 0, gen: -1, data: SK, sent: null };
     M.world = M.road = M.land = M.sea = M.glow = M.flat = null;
   }
@@ -445,8 +414,8 @@
       s: 0, lat: 0, v: 0, steer: 0, slip: 0, drift: 0, charge: 0, boost: 0, lap: 0, dist: 0, pos: 8, place: 8, raceT: 0, scrape: 0, bumpT: 0, loose: 0,
       cars: [], camA: 0, camX: 0, camY: 0, camZ: 0, wins: 0, best: 8, fin: false, overtakes: 0, mini: null, count: 3, skidT: 0
     };
-    const HEAD = new Float32Array(4), RU = { uHead: HEAD }, LU = {}, WU = {}, SU = {};
-    const RO = { u: RU }, LO = { u: LU }, WO = { u: WU, soft: true }, SO = { u: SU }, BO = { alpha: 0.62, soft: true }, GLOW = { emis: 1 }, SKID = { alpha: 0.5, emis: 1, nodepth: true };
+    const HEAD = new Float32Array(4), RU = { uHead: HEAD }, LU = {}, WU = {};
+    const RO = { u: RU }, LO = { u: LU }, WO = { u: WU, soft: true }, GLOW = { emis: 1 }, SKID = { alpha: 0.5, emis: 1, nodepth: true };
     const wheel = [[0, 0, 0, false], [0, 0, 0, false]];
     let skI = 0, skN = 0, skQ = 0, res = 1, slow = 0, quick = 0, lastDraw = 0, raises = 2;
     const PT = { x: 0, y: 0, s: 0, vis: false }, eye = [0, 0, 0], tgt = [0, 0, 0], O = { x: 0, y: 0, z: 0, a: 0, pitch: 0, curv: 0 };
@@ -484,7 +453,6 @@
       Object.assign(RU, { uShade: th.shade, uRoad: th.road, uVerge: th.verge, uKerb: th.kerb, uLampCol: th.lampCol, uLampGap: g.T.lampGap || 56, uLamp: th.lamp, uWet: th.wet, uHeadI: th.head });
       Object.assign(LU, { uShade: th.shade, uSand: th.sand, uRock: th.rock, uStripe: th.stripe, uSea: th.water });
       Object.assign(WU, { uDeep: th.deep, uShallow: th.shallow, uTop: th.mid });
-      Object.assign(SU, { uTop: th.top, uMid: th.mid, uHor: th.hor, uCloud: th.cloud, uCloudSh: th.cloudSh, uCloudAmt: th.cloudAmt, uStars: th.stars });
       g.phase = 'grid'; g.phaseT = 0;
       banner.show('RACE ' + g.race, th.name + ' \u00b7 ' + LAPS + ' laps \u00b7 finish in the top three', C.me, 2.4);
     }
@@ -648,7 +616,7 @@
     function drawCar(s, lat, slip, steer, col, hit) {
       at(s, lat, O);
       const yaw = O.a + slip;
-      if (!G3.drawWith(BLOB, M.blob, G3.at(O.x, O.y + 0.06, O.z, yaw, O.pitch, 0, 3.4, 1, 1.95), BO)) G3.draw(M.shadow, G3.at(O.x, O.y + 0.07, O.z, yaw, O.pitch, 0, 2.7, 1, 1.35), SH);
+      if (!G3.blob(G3.at(O.x, O.y + 0.06, O.z, yaw, O.pitch, 0, 3.4, 1, 1.95), 0.62)) G3.draw(M.shadow, G3.at(O.x, O.y + 0.07, O.z, yaw, O.pitch, 0, 2.7, 1, 1.35), SH);
       TINT.tint = col; TINT.emis = hit ? 0.6 : 0;
       const m = G3.at(O.x, O.y + 0.05, O.z, yaw, O.pitch, clamp(steer * 0.07 + slip * 0.12, -0.14, 0.14), 1);
       G3.draw(M.car, m, TINT); G3.draw(M.lamps, m, GLOW);
@@ -670,7 +638,7 @@
       const okGl = G3.begin({ eye, target: tgt, fov: 60 + sp * 9 + (g.boost > 0 ? 6 : 0), near: 0.7, far: 3300, sun: th.sun, sunCol: th.sunCol, amb: th.amb, sky: th.skyl, fog: th.fog, fogNear: th.fogNear, fogFar: th.fogFar, time: g.t, res });
       c.fillStyle = th.fog; c.fillRect(0, 0, W, H);
       if (!okGl) return;
-      if (!G3.drawWith(SKY, M.dome, G3.at(eye[0], eye[1], eye[2], 0, 0, 0, 3000), SO)) {
+      if (!G3.sky(th)) {
         // a plain painted sky, lined up with the horizon
         G3.project(eye[0] + Math.cos(g.camA) * 4000, 0, eye[2] + Math.sin(g.camA) * 4000, PT);
         const hy = clamp(PT.vis ? PT.y : H * 0.45, 120, H - 200), sky = c.createLinearGradient(0, 0, 0, hy);

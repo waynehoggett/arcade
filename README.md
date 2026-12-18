@@ -112,6 +112,9 @@ For larger games:
   `src/voice/<game id>.json`: `[{ "id": "xx-brief-1", "who": "narrator", "text": "..." }]`.
 - **Custom shading.** `AG.gl3d.material(glsl)`, `AG.gl3d.texture(w, h, floats)` and `AG.gl3d.drawWith(material,
   mesh, matrix, { u, tex, alpha, soft })` draw a mesh with its own fragment shader (see Brinebound's sea).
+- **Sky and shadows.** `AG.gl3d.sky({ top, mid, hor, cloud, cloudSh, cloudAmt, stars, orb })` fills the view with a
+  shaded sky (gradient, drifting cloud, stars, a sun or moon); `AG.gl3d.blob(matrix, alpha)` lays a soft round shadow.
+  Both return false where they cannot draw, so a game can fall back to something plainer.
 
 ## Fonts
 
