@@ -384,7 +384,7 @@
       const r = AG.u.rand;
       for (let i = 0; i < n; i++) {
         const a = r(Math.PI * 2), up = o.up === undefined ? r(0.2, 1) : o.up * r(0.5, 1), s = speed * r(0.3, 1);
-        this.add({ x, y, z, vx: Math.cos(a) * s, vy: up * speed, vz: Math.sin(a) * s, color: o.colors ? o.colors[i % o.colors.length] : color, life: (o.life || 0.6) * r(0.5, 1), size: (o.size || 0.4) * r(0.6, 1.3), g: o.g === undefined ? -18 : o.g, drag: o.drag, grow: o.grow, add: o.add, floor: o.floor });
+        this.add({ x, y, z, vx: Math.cos(a) * s, vy: up * speed, vz: Math.sin(a) * s, color: o.colors ? o.colors[i % o.colors.length] : color, life: (o.life || 0.6) * r(0.5, 1), size: (o.size || 0.4) * r(0.6, 1.3), g: o.g === undefined ? -18 : o.g, drag: o.drag, grow: o.grow, add: o.add, hard: o.hard, floor: o.floor });
       }
     }
     update(dt) {
@@ -411,7 +411,7 @@
         if (r < 0.4 || PT.x < -r || PT.x > W + r || PT.y < -r || PT.y > H + r) continue;
         c.globalCompositeOperation = q.add ? 'lighter' : 'source-over';
         c.globalAlpha = (q.alpha || 1) * (q.add ? k : Math.min(1, k * 2));
-        if (this.puffs && (q.grow || q.add)) { const R = r * (q.add ? 1.7 : 1.5); c.drawImage(this.puff(q.color), PT.x - R, PT.y - R, R * 2, R * 2); continue; }
+        if (this.puffs && !q.hard && (q.grow || q.add)) { const R = r * (q.add ? 1.7 : 1.5); c.drawImage(this.puff(q.color), PT.x - R, PT.y - R, R * 2, R * 2); continue; }
         c.fillStyle = q.color;
         c.beginPath(); c.arc(PT.x, PT.y, r, 0, Math.PI * 2); c.fill();
       }
