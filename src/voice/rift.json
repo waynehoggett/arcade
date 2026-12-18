@@ -1,0 +1,132 @@
+[
+  {
+    "id": "rift",
+    "who": "announcer",
+    "text": "Halcyon Rift. Ride the light above the abyss."
+  },
+  {
+    "id": "rift-line",
+    "who": "announcer",
+    "text": "Pilots, to the line."
+  },
+  {
+    "id": "rift-three",
+    "who": "announcer",
+    "text": "Three."
+  },
+  {
+    "id": "rift-two",
+    "who": "announcer",
+    "text": "Two."
+  },
+  {
+    "id": "rift-one",
+    "who": "announcer",
+    "text": "One."
+  },
+  {
+    "id": "rift-go",
+    "who": "announcer",
+    "text": "Go!"
+  },
+  {
+    "id": "rift-final",
+    "who": "announcer",
+    "text": "Final lap."
+  },
+  {
+    "id": "rift-lance",
+    "who": "announcer",
+    "text": "Lance."
+  },
+  {
+    "id": "rift-seeker",
+    "who": "announcer",
+    "text": "Seeker."
+  },
+  {
+    "id": "rift-snare",
+    "who": "announcer",
+    "text": "Snare."
+  },
+  {
+    "id": "rift-shock",
+    "who": "announcer",
+    "text": "Shockring."
+  },
+  {
+    "id": "rift-aegis",
+    "who": "announcer",
+    "text": "Aegis."
+  },
+  {
+    "id": "rift-surge",
+    "who": "announcer",
+    "text": "Surge."
+  },
+  {
+    "id": "rift-leech",
+    "who": "announcer",
+    "text": "Leech."
+  },
+  {
+    "id": "rift-crit",
+    "who": "announcer",
+    "text": "Shield critical."
+  },
+  {
+    "id": "rift-restored",
+    "who": "announcer",
+    "text": "Shield restored."
+  },
+  {
+    "id": "rift-record",
+    "who": "announcer",
+    "text": "New lap record."
+  },
+  {
+    "id": "rift-wrong",
+    "who": "announcer",
+    "text": "Wrong way."
+  },
+  {
+    "id": "rift-first",
+    "who": "announcer",
+    "text": "First place. Outstanding."
+  },
+  {
+    "id": "rift-second",
+    "who": "announcer",
+    "text": "Second place."
+  },
+  {
+    "id": "rift-third",
+    "who": "announcer",
+    "text": "Third place."
+  },
+  {
+    "id": "rift-done",
+    "who": "announcer",
+    "text": "Race complete."
+  },
+  {
+    "id": "rift-out",
+    "who": "announcer",
+    "text": "Craft lost. You are out."
+  },
+  {
+    "id": "rift-class",
+    "who": "announcer",
+    "text": "New class unlocked."
+  },
+  {
+    "id": "rift-craft",
+    "who": "announcer",
+    "text": "New craft unlocked."
+  },
+  {
+    "id": "rift-champ",
+    "who": "announcer",
+    "text": "Champion of the Rift."
+  }
+]

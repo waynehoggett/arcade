@@ -17,7 +17,8 @@ and an offline copy. Keyboard works too.
 | 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon. Weapon crates (chain shot, rockets, mortar, fire lance, maelstrom) chosen from a wheel |
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
-| 12 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
+| 12 | **Halcyon Rift** | 3 | Anti-gravity circuit racer: eight circuits over four venues, three speed classes, four craft, seven pick-ups, championships and a time trial with ghost |
+| 13 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
 
 Volume 3 is drawn in low-poly 3D with WebGL2.
 
