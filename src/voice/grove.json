@@ -1,0 +1,7 @@
+[
+  { "id": "grove", "who": "announcer", "text": "Grove Wardens. Light the lantern and hold the grove." },
+  { "id": "grove-r1", "who": "narrator", "text": "The Heartseed stirs in Emberleaf Vale, and the Gloam has smelled it. Raise your lantern, warden. What you plant here will stand with you." },
+  { "id": "grove-r2", "who": "narrator", "text": "Mirewater. The water remembers every lantern that sank here. Keep moving, keep your flame near the roots, and the mire will not keep you." },
+  { "id": "grove-r3", "who": "narrator", "text": "The Frostlight Heights, where the long night was born. Its creatures snuff out what they pass. Stand close, and your grove stays awake." },
+  { "id": "grove-end", "who": "narrator", "text": "Dawn. The Heartseed opens, and every root you planted answers. The Gloam has nowhere left to hide. Rest now, warden. The grove will keep the light." }
+]
