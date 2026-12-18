@@ -14,7 +14,7 @@ and an offline copy. Keyboard works too.
 | 06 | **Emberkeep** | 2 | Dungeon action: three-swing sword combo, dash, a warden every fifth chamber |
 | 07 | **Comet Lancer** | 2 | Side-scrolling space shooter: weapon pickups, a charge shot, a boss at the end of each sector |
 | 08 | **Prism Drop** | 2 | Falling-gem puzzler: match four of a colour, build chains, hold back the rising slag |
-| 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon |
+| 09 | **Brinebound** | 3 · 32-bit era | Ship combat adventure: silence the shore forts, sink what hunts you, reach the beacon. Weapon crates (chain shot, rockets, mortar, fire lance, maelstrom) chosen from a wheel |
 | 10 | **Apex Drift** | 3 | Circuit drift racer: three laps against seven rivals, slides charge a boost, top three advance |
 | 11 | **Skyline Dash** | 3 | 3D rooftop platformer: double jump, spin, moving and crumbling platforms, checkpoints |
 | 12 | **Beatline** | 4 · handheld era | Block-sweep puzzler: two-colour blocks fuse into squares and a line sweeps them away in time |
