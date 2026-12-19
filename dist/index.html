@@ -6,7 +6,7 @@
 <meta name="description" content="Afterglow Arcade: a full-screen arcade of original games grouped by era, built for a controller, with recorded music, voice and offline play.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#05030f">
-<meta name="ag-build" content="006758a26cd4">
+<meta name="ag-build" content="58b66e117e73">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <style data-app>
@@ -29170,37 +29170,62 @@ button.hint:hover { color: var(--text); }
     water:   { name: 'River', cover: 0, cost: {} },
     town:    { name: 'Town', cover: 3, cost: ALL1, building: true, income: 100, repair: 2 },
     factory: { name: 'Factory', cover: 3, cost: ALL1, building: true, income: 100, builds: true },
-    hq:      { name: 'Headquarters', cover: 4, cost: ALL1, building: true, income: 100, hq: true }
+    hq:      { name: 'Headquarters', cover: 4, cost: ALL1, building: true, income: 100, hq: true },
+    redoubt: { name: 'Redoubt', cover: 4, cost: { foot: 1, wheels: 2, tracks: 1 }, raised: true },
+    depot:   { name: 'Depot', cover: 2, cost: ALL1, building: true, income: 100, repair: 2, raised: true }
   };
-  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40, openingPay: 0.5 };
+  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40, openingPay: 0.5, construct: false };     // construct: squads may raise structures (off until the table can show them)
   const ARMY = [
     {
       id: 'cobalt', name: 'Cobalt Accord', short: 'Cobalt', col: '#7fb4e6', deep: '#2c4a6e', pale: '#cfe6ff', face: 0,
-      units: { rifle: 'Picket Squad', heavy: 'Lancet Team', scout: 'Skimmer', tank: 'Rampart', gun: 'Farcaster' }
+      units: { rifle: 'Picket Squad', heavy: 'Lancet Team', scout: 'Skimmer', tank: 'Rampart', gun: 'Farcaster', tower: 'Sentinel' }
     },
     {
       id: 'ember', name: 'Ember Foundry', short: 'Ember', col: '#f08a4b', deep: '#7a2f1c', pale: '#ffd9b0', face: Math.PI,
-      units: { rifle: 'Stoker Gang', heavy: 'Rivet Crew', scout: 'Cinder Trike', tank: 'Crucible', gun: 'Kiln Mortar' }
+      units: { rifle: 'Stoker Gang', heavy: 'Rivet Crew', scout: 'Cinder Trike', tank: 'Crucible', gun: 'Kiln Mortar', tower: 'Brazier' }
     }
   ];
   /* strength is 10 for every unit (held as 100 hit points). rmin/rmax: attack range in tiles. indirect units cannot
      fire after moving and never counterattack. shot: which attack animation plays. */
   const UNITS = {
-    rifle: { label: 'Rifle squad', cost: 100, move: 3, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rifle', good: 'infantry', role: 'Cheap and steady. Takes buildings.' },
-    heavy: { label: 'Heavy team', cost: 300, move: 2, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rocket', good: 'armour', role: 'Slow tank hunters. Can take buildings.' },
-    scout: { label: 'Scout car', cost: 400, move: 8, mt: 'wheels', rmin: 1, rmax: 1, shot: 'mg', good: 'infantry', role: 'Fast on roads. Shreds troops on foot.' },
-    tank:  { label: 'Battle tank', cost: 700, move: 5, mt: 'tracks', rmin: 1, rmax: 1, shot: 'cannon', good: 'everything', role: 'Tough all-rounder that leads the push.' },
-    gun:   { label: 'Field gun', cost: 600, move: 4, mt: 'tracks', rmin: 2, rmax: 3, indirect: true, shot: 'shell', good: 'everything at range', role: 'Shells targets 2 to 3 tiles away. Helpless up close.' }
+    rifle: { label: 'Rifle squad', cost: 100, move: 3, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rifle', role: 'Cheap and steady. Takes buildings and raises structures.' },
+    heavy: { label: 'Heavy team', cost: 300, move: 2, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rocket', role: 'Slow hunters of anything on wheels or tracks. Can take buildings.' },
+    scout: { label: 'Scout car', cost: 400, move: 8, mt: 'wheels', rmin: 1, rmax: 1, shot: 'mg', role: 'Fast on roads. Runs down rifle squads and field guns.' },
+    tank:  { label: 'Battle tank', cost: 700, move: 5, mt: 'tracks', rmin: 1, rmax: 1, shot: 'cannon', role: 'Leads the push. Crushes scout cars and field guns.' },
+    gun:   { label: 'Field gun', cost: 600, move: 4, mt: 'tracks', rmin: 2, rmax: 4, indirect: true, shot: 'shell', role: 'Shells targets 2 to 4 tiles away. Helpless up close.' },
+    tower: { label: 'Gun tower', cost: 500, move: 0, mt: 'none', rmin: 1, rmax: 2, fixed: true, shot: 'cannon', role: 'A fixed gun, range 1 to 2. Raised by a squad, which stays to man it.' }
   };
-  const ORDER = ['rifle', 'heavy', 'scout', 'tank', 'gun'];
-  /* base damage in percent of full strength: DMG[attacker][defender] */
+  const ORDER = ['rifle', 'heavy', 'scout', 'tank', 'gun'];        // what a factory can build
+  const TYPES = ['rifle', 'heavy', 'scout', 'tank', 'gun', 'tower'];
+  /* base damage in percent of full strength: DMG[attacker][defender]. The table is built so that every unit has
+     something it hard counters and something that hard counters it (see COUNTERS below, worked out from the table). */
   const DMG = {
-    rifle: { rifle: 55, heavy: 45, scout: 14, tank: 5, gun: 15 },
-    heavy: { rifle: 60, heavy: 55, scout: 80, tank: 60, gun: 70 },
-    scout: { rifle: 70, heavy: 65, scout: 35, tank: 6, gun: 45 },
-    tank:  { rifle: 75, heavy: 70, scout: 85, tank: 55, gun: 70 },
-    gun:   { rifle: 90, heavy: 85, scout: 80, tank: 65, gun: 75 }
+    rifle: { rifle: 55, heavy: 75, scout: 18, tank: 5,  gun: 35, tower: 10 },
+    heavy: { rifle: 30, heavy: 50, scout: 75, tank: 85, gun: 60, tower: 75 },
+    scout: { rifle: 85, heavy: 45, scout: 40, tank: 8,  gun: 80, tower: 12 },
+    tank:  { rifle: 65, heavy: 40, scout: 85, tank: 55, gun: 85, tower: 50 },
+    gun:   { rifle: 90, heavy: 85, scout: 60, tank: 50, gun: 70, tower: 80 },
+    tower: { rifle: 80, heavy: 40, scout: 85, tank: 45, gun: 55, tower: 30 }
   };
+  /* a hard counter: a deals at least 75 to d, and d can answer with 45 or less (an indirect unit is never answered and never answers) */
+  function hardCounter(a, d) { return DMG[a][d] >= 75 && (UNITS[a].indirect || UNITS[d].indirect ? 0 : DMG[d][a]) <= 45; }
+  const COUNTERS = {};
+  for (const a of TYPES) COUNTERS[a] = { beats: TYPES.filter(d => d !== a && hardCounter(a, d)), fears: TYPES.filter(d => d !== a && hardCounter(d, a)) };
+  /* structures a squad that can capture may raise on open ground. The squad starts the work as its action; the
+     structure stands at the start of its army's next turn if the squad is still on the tile (walking off abandons it).
+     A gun tower takes the squad itself as its crew. */
+  const STRUCTS = {
+    redoubt: { label: 'Redoubt', cost: 200, role: 'Earthworks: cover 4 for whoever stands in them.' },
+    tower:   { label: 'Gun tower', cost: 500, role: 'A fixed gun, range 1 to 2. The squad stays to man it.' },
+    depot:   { label: 'Depot', cost: 500, role: 'Pays 100 a day and repairs like a town. Can be captured.' }
+  };
+  const STRUCT_ORDER = ['redoubt', 'tower', 'depot'];
+  const PLURAL = { rifle: 'Rifles', heavy: 'Heavy teams', scout: 'Scout cars', tank: 'Tanks', gun: 'Field guns', tower: 'Gun towers' };
+  /* the words for a unit's match-ups, e.g. { beats: 'Scout cars, Field guns', fears: 'Heavy teams' } */
+  function matchups(type) {
+    const say = list => list.filter(k => k !== 'tower' || RULES.construct).map(k => PLURAL[k]).join(', ');
+    return { beats: say(COUNTERS[type].beats), fears: say(COUNTERS[type].fears) };
+  }
   /* maps: ASCII rows plus a legend. units: [team, type, x, y, strength?]. demo: a mid-battle set-up for the attract mode. */
   const LEGEND = {
     '.': ['plain'], '=': ['road'], '#': ['bridge'], '~': ['water'], 'w': ['woods'], '^': ['ridge'],
@@ -29765,7 +29790,7 @@ button.hint:hover { color: var(--text); }
     const map = MAPS[mi], w = map.rows[0].length, h = map.rows.length, set = demo && map.demo ? map.demo : map;
     const B = {
       mi, map, w, h, tiles: [], occ: new Array(w * h).fill(null), units: [], day: set.day || 1, turn: 0, funds: set.funds.slice(), over: null, uid: 1,
-      stats: [{ lost: 0, kills: 0, built: 0 }, { lost: 0, kills: 0, built: 0 }], hq: [null, null], fields: {}, dayLimit: map.dayLimit || RULES.dayLimit, opening: !(demo && map.demo)
+      stats: [{ lost: 0, kills: 0, built: 0, raised: 0, towers: 0, depots: 0 }, { lost: 0, kills: 0, built: 0, raised: 0, towers: 0, depots: 0 }], hq: [null, null], fields: {}, dayLimit: map.dayLimit || RULES.dayLimit, opening: !(demo && map.demo)
     };
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const L = LEGEND[map.rows[y][x]] || LEGEND['.'], t = { x, y, n: y * w + x, t: L[0], T: TERRAIN[L[0]], owner: L.length > 1 ? L[1] : -1, cap: RULES.capture, by: 0, flash: 0 };
@@ -29785,6 +29810,7 @@ button.hint:hover { color: var(--text); }
     const i = B.units.indexOf(u); if (i >= 0) B.units.splice(i, 1);
     if (B.occ[u.y * B.w + u.x] === u) B.occ[u.y * B.w + u.x] = null;
     const t = B.tiles[u.y * B.w + u.x]; if (t.by === u.id) { t.by = 0; t.cap = RULES.capture; }
+    if (t.site && t.site.by === u.id) t.site = null;
     u.dead = true;
   }
   /* where a unit can get to this turn: cost[n] is -1 or the movement spent, from[n] the tile before */
@@ -29842,7 +29868,7 @@ button.hint:hover { color: var(--text); }
   }
   function moveUnit(B, u, x, y) { B.occ[u.y * B.w + u.x] = null; u.x = x; u.y = y; B.occ[y * B.w + x] = u; }
   /* once a move is final: walking off a building abandons its capture */
-  function settle(B, u, from) { if (from !== u.y * B.w + u.x) { const t = B.tiles[from]; if (t.by === u.id) { t.by = 0; t.cap = RULES.capture; } } }
+  function settle(B, u, from) { if (from !== u.y * B.w + u.x) { const t = B.tiles[from]; if (t.by === u.id) { t.by = 0; t.cap = RULES.capture; } if (t.site && t.site.by === u.id) t.site = null; } }
   function doAttack(B, a, d) {
     const f = forecast(B, a, a.x, a.y, d, lerp(RULES.luckLo, RULES.luckHi, Math.random()));
     d.hp -= f.deal; a.hp -= f.take;
@@ -29867,7 +29893,31 @@ button.hint:hover { color: var(--text); }
     B.funds[team] -= UNITS[type].cost; B.stats[team].built++;
     return addUnit(B, team, type, t.x, t.y, 100, false);
   }
-  function countUnits(B, team) { let n = 0; for (const u of B.units) if (u.team === team) n++; return n; }
+  /* what the unit standing where it is could start raising: [] when it cannot build here at all */
+  function canConstruct(B, u) {
+    const t = B.tiles[u.y * B.w + u.x];
+    if (!RULES.construct || !UNITS[u.type].capture || t.t !== 'plain' || t.site) return [];
+    return STRUCT_ORDER.filter(k => STRUCTS[k].cost <= B.funds[u.team]);
+  }
+  function doConstruct(B, u, kind) {
+    const t = B.tiles[u.y * B.w + u.x];
+    B.funds[u.team] -= STRUCTS[kind].cost; t.site = { kind, team: u.team, by: u.id }; u.ready = false;
+    const st = B.stats[u.team]; st.raised++; if (kind === 'tower') st.towers++; else if (kind === 'depot') st.depots++;
+    return { u, t, kind };
+  }
+  /* a finished site becomes the real thing; returns { t, kind, unit } for the table to show */
+  function raise(B, t) {
+    const s = t.site, u = B.occ[t.n]; t.site = null;
+    if (s.kind === 'tower') {
+      const hp = u.hp; removeUnit(B, u);
+      const tw = addUnit(B, s.team, 'tower', t.x, t.y, 100, true); tw.shp = tw.hp;
+      return { t, kind: s.kind, unit: tw, was: u, hp };
+    }
+    t.t = s.kind; t.T = TERRAIN[s.kind]; B.fields = {};
+    if (t.T.building) { t.owner = s.team; t.cap = RULES.capture; t.by = 0; }
+    return { t, kind: s.kind, unit: u };
+  }
+  function countUnits(B, team) { let n = 0; for (const u of B.units) if (u.team === team && !UNITS[u.type].fixed) n++; return n; }
   function countBuildings(B, team) { let n = 0; for (const t of B.tiles) if (t.T.building && t.owner === team) n++; return n; }
   function income(B, team) { let n = 0; for (const t of B.tiles) if (t.T.building && t.owner === team) n += t.T.income; return n; }
   function holdings(B, team) { let v = countBuildings(B, team) * 300; for (const u of B.units) if (u.team === team) v += UNITS[u.type].cost * u.hp / 100; return v; }
@@ -29889,18 +29939,21 @@ button.hint:hover { color: var(--text); }
     // moving first is worth a lot, so the army that opens the battle is paid half on the first day
     if (B.opening) { B.opening = false; inc = Math.floor(inc * RULES.openingPay / 100) * 100; half = true; }
     B.funds[team] += inc;
+    const raised = [];
+    for (const t of B.tiles) if (t.site && t.site.team === team) { const u = B.occ[t.n]; if (u && u.id === t.site.by) raised.push(raise(B, t)); else t.site = null; }
     for (const u of B.units) if (u.team === team) {
       u.ready = true;
       const t = B.tiles[u.y * B.w + u.x];
       if (t.T.repair && t.owner === team && u.hp < 100) { u.hp = Math.min(100, (strength(u.hp) + t.T.repair) * 10); healed.push(u); }
     }
-    return { team, inc, healed, half };
+    return { team, inc, healed, half, raised };
   }
 
   /* ====================================================================================================
      THE COMPUTER OPPONENT: one unit at a time, every reachable tile, pick the best expected value
      ==================================================================================================== */
-  const AI_ORDER = { gun: 0, tank: 1, scout: 2, heavy: 3, rifle: 4 };
+  const AI_SPARE = { depot: 700, tower: 200, redoubt: 400, depotDay: 4 };      // what the computer keeps back when it raises a structure
+  const AI_ORDER = { tower: 0, gun: 1, tank: 2, scout: 3, heavy: 4, rifle: 5 };
   function threats(B, team) {      // for every tile, which enemy units could hit something standing there next turn
     const N = B.w * B.h, T = new Array(N), stamp = new Int32Array(N);
     for (let i = 0; i < N; i++) T[i] = [];
@@ -29934,7 +29987,10 @@ button.hint:hover { color: var(--text); }
     else { for (const e of B.units) if (e.team !== u.team) goals.push([e.y * B.w + e.x, 0]); goals.push([B.hq[1 - u.team].n, 2]); }
     const fields = goals.map(g => field(B, U.mt, g[0]));
     let best = null, bv = -1e9;
-    const consider = (v, n, act, e) => { v += Math.random() * 1.5; if (v > bv) { bv = v; best = { u, n, act, e }; } };
+    const consider = (v, n, act, e, kind) => { v += Math.random() * 1.5; if (v > bv) { bv = v; best = { u, n, act, e, kind }; } };
+    // raising structures: how many this army already has, and what it can spare
+    let nDepot = 0, nTower = 0, nRed = 0, foeNear = 0; const funds = B.funds[u.team], myHq = B.hq[u.team], made = B.stats[u.team];
+    if (RULES.construct && U.capture) { for (const t of B.tiles) { if (t.site && t.site.team === u.team) { if (t.site.kind === 'depot') nDepot++; else if (t.site.kind === 'tower') nTower++; else nRed++; } if (t.t === 'depot' && t.owner === u.team) nDepot++; if (t.t === 'redoubt') nRed++; } for (const q of B.units) { if (q.team === u.team && q.type === 'tower') nTower++; if (q.team !== u.team && dist(q.x, q.y, myHq.x, myHq.y) <= 8) foeNear++; } }
     for (let n = 0; n < N; n++) {
       if (R.cost[n] < 0 || !canStop(B, u, n)) continue;
       const t = B.tiles[n], x = t.x, y = t.y;
@@ -29947,7 +30003,14 @@ button.hint:hover { color: var(--text); }
       }
       if (t.T.builds && t.owner === u.team) pv -= 30;                        // keep the factory door clear
       if (t.by === u.id && n === start) pv += 20;
+      if (t.site && t.site.by === u.id && n === start) pv += 70;             // stay and finish what was started
       consider(pv, n, 'wait');
+      if (RULES.construct && U.capture && t.t === 'plain' && !t.site && B.day >= 3) {
+        const near = dist(t.x, t.y, myHq.x, myHq.y);
+        if (nDepot < 2 && made.depots < 2 && funds >= STRUCTS.depot.cost + AI_SPARE.depot && B.day >= AI_SPARE.depotDay && !T[n].length && near <= 7) consider(pv * 0.25 + 34, n, 'construct', null, 'depot');
+        if (nTower < 1 && made.towers < 2 && foeNear >= 2 && funds >= STRUCTS.tower.cost + AI_SPARE.tower && T[n].length <= 1 && near >= 2 && near <= 5 && u.type === 'rifle') consider(pv * 0.25 + 26 + T[n].length * 8, n, 'construct', null, 'tower');
+        if (nRed < 2 && made.raised < 5 && funds >= STRUCTS.redoubt.cost + AI_SPARE.redoubt && T[n].length >= 2 && near <= 5) consider(pv * 0.25 + 18, n, 'construct', null, 'redoubt');
+      }
       if (U.capture && t.T.building && t.owner !== u.team) {
         let v = 70 + (t.T.hq ? 160 : 0) + (t.owner >= 0 ? 15 : 0);
         if (t.by === u.id) v += 40 + (RULES.capture - t.cap) * 2;
@@ -29969,7 +30032,7 @@ button.hint:hover { color: var(--text); }
     let fac = null;
     for (const t of B.tiles) if (t.T.builds && t.owner === team && !B.occ[t.n]) { fac = t; break; }
     if (!fac) return null;
-    const have = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0 }, foe = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0 };
+    const have = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0, tower: 0 }, foe = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0, tower: 0 };
     let total = 0, foeTotal = 0;
     for (const u of B.units) { if (u.team === team) { have[u.type]++; total++; } else { foe[u.type]++; foeTotal++; } }
     const funds = B.funds[team], inc = income(B, team);
@@ -29977,7 +30040,8 @@ button.hint:hover { color: var(--text); }
     if (total >= 14) return null;
     if (have.rifle + have.heavy < (open > 3 ? 3 : 2) && funds >= UNITS.rifle.cost) return { fac, type: 'rifle' };
     const mix = { rifle: 0.24, heavy: 0.14, scout: 0.14, tank: 0.3, gun: 0.18 };
-    if (foeTotal) { const armour = (foe.tank + foe.gun + foe.scout) / foeTotal; mix.heavy += armour * 0.12; mix.tank += armour * 0.1; mix.scout += (1 - armour) * 0.14; }
+    // lean towards what hard counters the enemy's army, and away from what it hard counters
+    if (foeTotal) for (const k of ORDER) { let e = 0; for (const f of TYPES) e += foe[f] * ((COUNTERS[k].beats.includes(f) ? 1 : 0) - (COUNTERS[k].fears.includes(f) ? 0.6 : 0)); mix[k] = Math.max(0.03, mix[k] + 0.22 * e / foeTotal); }
     let pick = null, pv = -1e9, top = null, tv = -1e9;
     for (const k of ORDER) {
       const v = mix[k] * (total + 1) - have[k] + Math.random() * 0.3;
@@ -30003,6 +30067,7 @@ button.hint:hover { color: var(--text); }
     const u = a.u, from = u.y * B.w + u.x; moveUnit(B, u, a.n % B.w, (a.n / B.w) | 0); settle(B, u, from);
     if (a.act === 'attack' && a.e && !a.e.dead) return doAttack(B, u, a.e);
     if (a.act === 'capture') return doCapture(B, u);
+    if (a.act === 'construct') return doConstruct(B, u, a.kind);
     u.ready = false;
   }
   /* play a whole battle computer against computer in one go; returns how it ended */
@@ -30173,6 +30238,7 @@ button.hint:hover { color: var(--text); }
   const HELP_ROWS = [['LS', 'Move the cursor'], ['A', 'Select, confirm, open menus'], ['B', 'Cancel, step back'], ['X', 'Next unit that can act'], ['Y', 'End your turn'], ['LB', 'Turn the table left'], ['RB', 'Turn the table right'], ['RT', 'Hold to fast-forward'], ['RS', 'Pan the view']];
   const HELP_RULES = [
     'Move each unit once a turn, then attack, capture or wait. The forecast shows damage before you confirm.',
+    'Every unit beats something and loses to something: rifles beat heavy teams, heavy teams beat vehicles, scout cars beat rifles and field guns, tanks beat scout cars and field guns, field guns beat troops on foot from 2 to 4 tiles away.',
     'Rifle squads and heavy teams capture: stand on a town, factory or headquarters and choose Capture. It takes two turns at full strength; leaving resets it.',
     'Every building you hold pays 100 credits a turn. Build new units at your factory while its tile is empty. The army that moves first is paid half on day 1.',
     'Woods, towns and ridges give cover. Roads are fast. Only troops on foot can climb ridges. Your own towns repair the unit standing on them.',
@@ -30357,6 +30423,7 @@ button.hint:hover { color: var(--text); }
       animMove(u, path); settle(B, u, from);
       if (a.act === 'attack' && a.e && !a.e.dead && inRange(u, u.x, u.y, a.e)) animAttack(u, a.e);
       else if (a.act === 'capture') animCapture(u);
+      else if (a.act === 'construct') doConstruct(B, u, a.kind);
       else u.ready = false;
       seq.push({ dur: 0.1 });
     }
@@ -30799,7 +30866,7 @@ button.hint:hover { color: var(--text); }
     function drawInfo(c) {
       const n = cur.y * w + cur.x, u = B.occ[n], t = B.tiles[n];
       proj(cur.vx * TILE + 12, cur.vy * TILE + 12);
-      const left = !(PX < 620 && PY > 560), pw = 470, ph = u ? 262 : 150, x = left ? 28 : W - 28 - pw, y = H - 78 - ph;
+      const left = !(PX < 620 && PY > 560), pw = 520, ph = u ? 292 : 150, x = left ? 28 : W - 28 - pw, y = H - 78 - ph;
       panel(c, x, y, pw, ph);
       let ty = y + 34;
       if (u) {
@@ -30811,8 +30878,10 @@ button.hint:hover { color: var(--text); }
         gfx.text(c, U.label + '  \u00b7  ' + R.short, tx, ty + 34, 21, '#cfc3b0', 'left', 'ui', 500);
         gfx.text(c, 'Strength', tx, ty + 70, 21, '#e9dfcf', 'left', 'ui', 500); pips(c, tx + 92, ty + 70, strength(u.hp), 10, R.col);
         gfx.text(c, MOVES[U.mt] + ', move ' + U.move + (U.rmax > 1 ? ', range ' + U.rmin + '-' + U.rmax : ''), tx, ty + 104, 21, '#e9dfcf', 'left', 'ui', 500);
-        gfx.text(c, 'Good against ' + U.good, tx, ty + 136, 21, '#ffd9a0', 'left', 'ui', 500);
-        ty = y + 196;
+        const mu = matchups(u.type);
+        gfx.text(c, 'Beats ' + mu.beats, tx, ty + 136, 21, '#b9e6a0', 'left', 'ui', 500);
+        gfx.text(c, 'Loses to ' + mu.fears, tx, ty + 166, 21, '#f0a090', 'left', 'ui', 500);
+        ty = y + 226;
       }
       const own = t.T.building ? (t.owner < 0 ? 'Neutral ' : ARMY[t.owner].short + ' ') : '';
       gfx.text(c, own + t.T.name, x + 22, ty, 26, '#fff3d6', 'left', 'ui', 700);
@@ -30858,8 +30927,10 @@ button.hint:hover { color: var(--text); }
       const um = unitModel(team, it.id); blitShadow8(c, um, P.t * 0.6, px + 290, y + 300); blitUnit(c, um, VAR.n, P.t * 0.6, P.t * 0.6, px + 290, y + 300, 8, 0); c.restore();
       gfx.text(c, R.units[it.id], px, y + 446, 34, R.pale, 'left', 'ui', 700);
       gfx.text(c, MOVES[U.mt] + ', move ' + U.move + '   \u00b7   Range ' + (U.rmin === U.rmax ? U.rmin : U.rmin + '-' + U.rmax) + (U.capture ? '   \u00b7   Captures' : ''), px, y + 490, 24, '#e9dfcf', 'left', 'ui', 500);
-      gfx.text(c, 'Good against ' + U.good, px, y + 528, 24, '#ffd9a0', 'left', 'ui', 500);
-      wrap(c, U.role, px, y + 568, 570, 32, 24, '#e9dfcf', 500);
+      const mu = matchups(it.id);
+      gfx.text(c, 'Beats ' + mu.beats, px, y + 526, 24, '#b9e6a0', 'left', 'ui', 500);
+      gfx.text(c, 'Loses to ' + mu.fears, px, y + 558, 24, '#f0a090', 'left', 'ui', 500);
+      wrap(c, U.role, px, y + 594, 570, 30, 22, '#e9dfcf', 500);
     }
     function blitShadow8(c, m, a, sx, sy) { const M = m.hull, k = yawFrame(a), A = shadowFrame(M, k); c.drawImage(A, (k % 8) * M.scw, (k >> 3) * M.sch, M.scw, M.sch, Math.round(sx - (M.socx + 0.5) * 8), Math.round(sy - (M.socy + 0.5) * 8), M.scw * 8, M.sch * 8); }
     P.result = function () {
