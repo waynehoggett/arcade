@@ -1,14 +1,16 @@
 'use strict';
 /* Pocket Brigades: turn-based tactics on a diorama table. Two toy armies, the Cobalt Accord and the Ember Foundry,
-   take turns moving over terrain, fighting, capturing towns for income, building at their factories and raising
-   structures in the field. Take the enemy headquarters or destroy every enemy unit to win.
+   take turns moving over terrain, fighting, capturing towns for income, building at their barracks, factories and
+   airfields, and sending engineers to raise defences and new production buildings. Hills lend range, hollows
+   shelter, woods and ridges block a straight shot and tall grass hides troops; aircraft and field guns ignore all
+   of that. Take the enemy headquarters or destroy every enemy unit to win.
 
    Every unit, building, tree and ridge is a small voxel model authored in code and drawn by sprite stacking: the
    model's horizontal slices are stacked one art pixel apart under a squashed camera. Units are baked lazily into a
    turntable of 48 yaw frames (shaded against a light fixed in screen space, then outlined once), so a frame is one
    blit and a unit can turn to face wherever it moves or shoots; scenery is baked once. The camera is fixed: the
    whole 18 x 12 board is on screen at two screen pixels per art pixel, and a fight cuts to a battle scene that shows
-   the same models at twice the size. One map, five unit types and one gun tower per army; every number sits in
+   the same models at twice the size. One map, nine unit types and one gun tower per army; every number sits in
    the tables below so more maps, units and armies can be added. */
 (function () {
   const { clamp, lerp, TAU, damp } = AG.u;
@@ -21,70 +23,99 @@
   /* ====================================================================================================
      RULES DATA
      ==================================================================================================== */
-  const MOVES = { foot: 'On foot', wheels: 'Wheels', tracks: 'Tracks' };
-  const ALL1 = { foot: 1, wheels: 1, tracks: 1 };
-  /* cost: movement points to enter, per movement type (missing = cannot enter). cover: each point takes 10% off
-     incoming damage at full strength. lift: how high a unit stands there, in art px. */
+  const MOVES = { foot: 'On foot', wheels: 'Wheels', tracks: 'Tracks', air: 'Flying', none: 'Fixed' };
+  const ALL1 = { foot: 1, wheels: 1, tracks: 1, air: 1 };
+  const OPEN = { foot: 1, wheels: 2, tracks: 1, air: 1 };
+  /* cost: movement points to enter, per movement type (missing = cannot enter; aircraft cross everything).
+     cover / coverV: each point takes 10% off incoming damage at full strength, for troops on foot / for vehicles
+     (aircraft never get cover). lift: how high a unit stands there, in art px.
+     high: raised ground. Units with a ranged shot reach one tile further from it, anything firing down from it hits
+       10% harder, and direct fire from it passes over woods and buildings (only other high ground gets in the way).
+     low: a hollow. Direct fire from two or more tiles away cannot reach into it unless it comes from high ground,
+       and ranged units firing out of it reach one tile less.
+     blocks: stops direct fire that has to pass through this tile.  hide: troops on foot standing here cannot be
+       picked out by direct fire from two or more tiles away.
+     Field guns (indirect fire) and aircraft ignore high, low, blocks and hide altogether. */
   const TERRAIN = {
-    plain:   { name: 'Open ground', cover: 1, cost: { foot: 1, wheels: 2, tracks: 1 } },
-    road:    { name: 'Road', cover: 0, cost: ALL1 },
-    bridge:  { name: 'Bridge', cover: 0, cost: ALL1, lift: 2 },
-    woods:   { name: 'Woods', cover: 2, cost: { foot: 1, wheels: 3, tracks: 2 } },
-    ridge:   { name: 'Ridge', cover: 4, cost: { foot: 2 }, lift: 6 },
-    water:   { name: 'River', cover: 0, cost: {} },
-    town:    { name: 'Town', cover: 3, cost: ALL1, building: true, income: 100, repair: 2 },
-    factory: { name: 'Factory', cover: 3, cost: ALL1, building: true, income: 100, builds: true },
-    hq:      { name: 'Headquarters', cover: 4, cost: ALL1, building: true, income: 100, hq: true },
-    redoubt: { name: 'Redoubt', cover: 4, cost: { foot: 1, wheels: 2, tracks: 1 }, raised: true },
-    depot:   { name: 'Depot', cover: 2, cost: ALL1, building: true, income: 100, repair: 2, raised: true }
+    plain:   { name: 'Open ground', cover: 1, coverV: 1, cost: OPEN },
+    road:    { name: 'Road', cover: 0, coverV: 0, cost: ALL1 },
+    bridge:  { name: 'Bridge', cover: 0, coverV: 0, cost: ALL1, lift: 2 },
+    grass:   { name: 'Tall grass', cover: 2, coverV: 1, cost: OPEN, hide: true },
+    woods:   { name: 'Woods', cover: 3, coverV: 1, cost: { foot: 1, wheels: 3, tracks: 2, air: 1 }, hide: true, blocks: true },
+    hill:    { name: 'Hill', cover: 2, coverV: 2, cost: { foot: 2, wheels: 3, tracks: 2, air: 1 }, high: true, blocks: true, lift: 4 },
+    ridge:   { name: 'Ridge', cover: 4, coverV: 4, cost: { foot: 2, air: 1 }, high: true, blocks: true, lift: 6 },
+    hollow:  { name: 'Hollow', cover: 3, coverV: 3, cost: OPEN, low: true },
+    water:   { name: 'River', cover: 0, coverV: 0, cost: { air: 1 } },
+    town:    { name: 'Town', cover: 3, coverV: 2, cost: ALL1, building: true, blocks: true, income: 100, repair: 2 },
+    barracks: { name: 'Barracks', cover: 3, coverV: 2, cost: ALL1, building: true, blocks: true, income: 0, builds: ['rifle', 'heavy', 'engineer'] },
+    factory: { name: 'Factory', cover: 3, coverV: 2, cost: ALL1, building: true, blocks: true, income: 0, builds: ['scout', 'tank', 'gun', 'flak'] },
+    airfield: { name: 'Airfield', cover: 1, coverV: 1, cost: ALL1, building: true, income: 0, builds: ['gunship', 'fighter'], repair: 2, repairAir: true },
+    hq:      { name: 'Headquarters', cover: 4, coverV: 3, cost: ALL1, building: true, blocks: true, income: 100, hq: true },
+    redoubt: { name: 'Redoubt', cover: 4, coverV: 3, cost: OPEN, raised: true },
+    depot:   { name: 'Depot', cover: 2, coverV: 2, cost: ALL1, building: true, blocks: true, income: 100, repair: 2, raised: true }
   };
-  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40, openingPay: 0.5, construct: true };      // construct: squads may raise structures
+  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40, openingPay: 0.5, construct: true, highHit: 1.1, repair: 3 };
   const ARMY = [
     {
       id: 'cobalt', name: 'Cobalt Accord', short: 'Cobalt', col: '#7fb4e6', deep: '#2c4a6e', pale: '#cfe6ff', face: 0,
-      units: { rifle: 'Picket Squad', heavy: 'Lancet Team', scout: 'Skimmer', tank: 'Rampart', gun: 'Farcaster', tower: 'Sentinel' }
+      units: { rifle: 'Picket Squad', heavy: 'Lancet Team', engineer: 'Sapper Crew', scout: 'Skimmer', tank: 'Rampart', gun: 'Farcaster', flak: 'Halo Battery', gunship: 'Kestrel', fighter: 'Dart', tower: 'Sentinel' }
     },
     {
       id: 'ember', name: 'Ember Foundry', short: 'Ember', col: '#f08a4b', deep: '#7a2f1c', pale: '#ffd9b0', face: Math.PI,
-      units: { rifle: 'Stoker Gang', heavy: 'Rivet Crew', scout: 'Cinder Trike', tank: 'Crucible', gun: 'Kiln Mortar', tower: 'Brazier' }
+      units: { rifle: 'Stoker Gang', heavy: 'Rivet Crew', engineer: 'Tinker Gang', scout: 'Cinder Trike', tank: 'Crucible', gun: 'Kiln Mortar', flak: 'Spark Wagon', gunship: 'Bellows', fighter: 'Cinderwing', tower: 'Brazier' }
     }
   ];
   /* strength is 10 for every unit (held as 100 hit points). rmin/rmax: attack range in tiles. indirect units cannot
-     fire after moving and never counterattack. shot: which attack animation plays. */
+     fire after moving, never counterattack and ignore line of fire. Direct-fire units with rmax 2 can move and
+     fire, but need a clear line (see TERRAIN) to hit anything two tiles away. shot: which attack animation plays. */
   const UNITS = {
-    rifle: { label: 'Rifle squad', cost: 100, move: 3, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rifle', role: 'Cheap and steady. Takes buildings and raises structures.' },
-    heavy: { label: 'Heavy team', cost: 300, move: 2, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rocket', role: 'Slow hunters of anything on wheels or tracks. Can take buildings.' },
-    scout: { label: 'Scout car', cost: 400, move: 8, mt: 'wheels', rmin: 1, rmax: 1, shot: 'mg', role: 'Fast on roads. Runs down rifle squads and field guns.' },
-    tank:  { label: 'Battle tank', cost: 700, move: 5, mt: 'tracks', rmin: 1, rmax: 1, shot: 'cannon', role: 'Leads the push. Crushes scout cars and field guns.' },
-    gun:   { label: 'Field gun', cost: 600, move: 4, mt: 'tracks', rmin: 2, rmax: 4, indirect: true, shot: 'shell', role: 'Shells targets 2 to 4 tiles away. Helpless up close.' },
-    tower: { label: 'Gun tower', cost: 500, move: 0, mt: 'none', rmin: 1, rmax: 2, fixed: true, shot: 'cannon', role: 'A fixed gun, range 1 to 2. Raised by a squad, which stays to man it.' }
+    rifle:    { label: 'Rifle squad', cost: 100, move: 3, mt: 'foot', rmin: 1, rmax: 1, capture: true, shot: 'rifle', role: 'Cheap and steady. Takes buildings.' },
+    heavy:    { label: 'Heavy team', cost: 300, move: 2, mt: 'foot', rmin: 1, rmax: 2, capture: true, shot: 'rocket', role: 'Slow hunters of anything on wheels or tracks, out to 2 tiles. Can take buildings.' },
+    engineer: { label: 'Engineers', cost: 200, move: 3, mt: 'foot', rmin: 1, rmax: 1, build: true, repair: true, shot: 'rifle', role: 'Raise structures and field defences, repair the unit beside them, and blow up gun towers.' },
+    scout:    { label: 'Scout car', cost: 400, move: 8, mt: 'wheels', rmin: 1, rmax: 1, shot: 'mg', role: 'Fast on roads. Runs down troops in the open and field guns.' },
+    tank:     { label: 'Battle tank', cost: 700, move: 5, mt: 'tracks', rmin: 1, rmax: 2, shot: 'cannon', role: 'Leads the push with a 2-tile gun. Crushes light vehicles and field guns.' },
+    gun:      { label: 'Field gun', cost: 600, move: 4, mt: 'tracks', rmin: 2, rmax: 4, indirect: true, shot: 'shell', role: 'Shells targets 2 to 4 tiles away over any obstacle. Helpless up close.' },
+    flak:     { label: 'Flak track', cost: 500, move: 5, mt: 'tracks', rmin: 1, rmax: 2, shot: 'mg', role: 'Sweeps aircraft out of the sky from 2 tiles. Fair against troops.' },
+    gunship:  { label: 'Gunship', cost: 900, move: 6, mt: 'air', rmin: 1, rmax: 1, shot: 'rocket', role: 'Flies over everything and hunts armour, guns and heavy teams.' },
+    fighter:  { label: 'Fighter', cost: 800, move: 9, mt: 'air', rmin: 1, rmax: 1, shot: 'mg', role: 'Rules the air. Tears up gunships; barely scratches the ground.' },
+    tower:    { label: 'Gun tower', cost: 500, move: 0, mt: 'none', rmin: 1, rmax: 2, fixed: true, shot: 'cannon', role: 'A fixed gun, range 1 to 2. Raised by engineers.' }
   };
-  const ORDER = ['rifle', 'heavy', 'scout', 'tank', 'gun'];        // what a factory can build
-  const TYPES = ['rifle', 'heavy', 'scout', 'tank', 'gun', 'tower'];
-  /* base damage in percent of full strength: DMG[attacker][defender]. The table is built so that every unit has
-     something it hard counters and something that hard counters it (see COUNTERS below, worked out from the table). */
+  const ORDER = ['rifle', 'heavy', 'engineer', 'scout', 'tank', 'gun', 'flak', 'gunship', 'fighter'];        // everything a production building can turn out
+  const TYPES = ['rifle', 'heavy', 'engineer', 'scout', 'tank', 'gun', 'flak', 'gunship', 'fighter', 'tower'];
+  /* base damage in percent of full strength: DMG[attacker][defender]; 0 means it cannot attack that unit at all.
+     The table is built so that every unit has something it hard counters and something that hard counters it
+     (see COUNTERS below, worked out from the table). */
   const DMG = {
-    rifle: { rifle: 55, heavy: 75, scout: 18, tank: 5,  gun: 35, tower: 10 },
-    heavy: { rifle: 30, heavy: 50, scout: 75, tank: 85, gun: 60, tower: 75 },
-    scout: { rifle: 85, heavy: 45, scout: 40, tank: 8,  gun: 80, tower: 12 },
-    tank:  { rifle: 65, heavy: 40, scout: 85, tank: 55, gun: 85, tower: 50 },
-    gun:   { rifle: 90, heavy: 85, scout: 60, tank: 50, gun: 70, tower: 80 },
-    tower: { rifle: 80, heavy: 40, scout: 85, tank: 45, gun: 55, tower: 30 }
+    //          rifle heavy engin scout tank  gun   flak  gunsh fight tower
+    rifle:    { rifle: 55, heavy: 75, engineer: 75, scout: 18, tank: 5,  gun: 35, flak: 15, gunship: 12, fighter: 0,  tower: 10 },
+    heavy:    { rifle: 30, heavy: 50, engineer: 45, scout: 75, tank: 85, gun: 60, flak: 75, gunship: 0,  fighter: 0,  tower: 75 },
+    engineer: { rifle: 25, heavy: 25, engineer: 30, scout: 8,  tank: 2,  gun: 15, flak: 8,  gunship: 0,  fighter: 0,  tower: 85 },
+    scout:    { rifle: 85, heavy: 45, engineer: 85, scout: 40, tank: 8,  gun: 80, flak: 30, gunship: 15, fighter: 0,  tower: 12 },
+    tank:     { rifle: 65, heavy: 40, engineer: 70, scout: 85, tank: 55, gun: 85, flak: 75, gunship: 10, fighter: 0,  tower: 50 },
+    gun:      { rifle: 90, heavy: 85, engineer: 90, scout: 60, tank: 50, gun: 70, flak: 65, gunship: 0,  fighter: 0,  tower: 80 },
+    flak:     { rifle: 60, heavy: 45, engineer: 65, scout: 45, tank: 12, gun: 40, flak: 40, gunship: 90, fighter: 80, tower: 20 },
+    gunship:  { rifle: 60, heavy: 80, engineer: 75, scout: 60, tank: 80, gun: 85, flak: 20, gunship: 50, fighter: 15, tower: 60 },
+    fighter:  { rifle: 10, heavy: 10, engineer: 10, scout: 20, tank: 5,  gun: 20, flak: 10, gunship: 90, fighter: 55, tower: 10 },
+    tower:    { rifle: 80, heavy: 40, engineer: 40, scout: 85, tank: 45, gun: 55, flak: 50, gunship: 35, fighter: 20, tower: 30 }
   };
   /* a hard counter: a deals at least 75 to d, and d can answer with 45 or less (an indirect unit is never answered and never answers) */
   function hardCounter(a, d) { return DMG[a][d] >= 75 && (UNITS[a].indirect || UNITS[d].indirect ? 0 : DMG[d][a]) <= 45; }
   const COUNTERS = {};
   for (const a of TYPES) COUNTERS[a] = { beats: TYPES.filter(d => d !== a && hardCounter(a, d)), fears: TYPES.filter(d => d !== a && hardCounter(d, a)) };
-  /* structures a squad that can capture may raise on open ground. The squad starts the work as its action; the
-     structure stands at the start of its army's next turn if the squad is still on the tile (walking off abandons it).
-     A gun tower takes the squad itself as its crew. */
+  /* what engineers can raise. They start the work as their action, standing on open ground or tall grass; the
+     structure stands at the start of their army's next turn if they are still on the tile (walking off abandons it
+     and the money). near: a production building, which must go up beside a building the army already owns.
+     A gun tower is a unit: when it stands, the engineers step out onto a free tile next to it. */
   const STRUCTS = {
-    redoubt: { label: 'Redoubt', cost: 200, role: 'Earthworks: cover 4 for whoever stands in them.' },
-    tower:   { label: 'Gun tower', cost: 500, role: 'A fixed gun, range 1 to 2. The squad stays to man it.' },
-    depot:   { label: 'Depot', cost: 500, role: 'Pays 100 a day and repairs like a town. Can be captured.' }
+    redoubt:  { label: 'Redoubt', cost: 200, role: 'Earthworks: heavy cover for whoever stands in them.' },
+    tower:    { label: 'Gun tower', cost: 500, role: 'A fixed gun, range 1 to 2 (3 from a hill).' },
+    depot:    { label: 'Depot', cost: 400, role: 'Pays 100 a day and repairs ground units like a town.' },
+    barracks: { label: 'Barracks', cost: 600, near: true, role: 'Trains troops on foot.' },
+    factory:  { label: 'Factory', cost: 900, near: true, role: 'Builds vehicles.' },
+    airfield: { label: 'Airfield', cost: 1200, near: true, role: 'Builds and repairs aircraft.' }
   };
-  const STRUCT_ORDER = ['redoubt', 'tower', 'depot'];
-  const PLURAL = { rifle: 'Rifles', heavy: 'Heavy teams', scout: 'Scout cars', tank: 'Tanks', gun: 'Field guns', tower: 'Gun towers' };
+  const STRUCT_ORDER = ['redoubt', 'tower', 'depot', 'barracks', 'factory', 'airfield'];
+  const PLURAL = { rifle: 'Rifles', heavy: 'Heavy teams', engineer: 'Engineers', scout: 'Scout cars', tank: 'Tanks', gun: 'Field guns', flak: 'Flak tracks', gunship: 'Gunships', fighter: 'Fighters', tower: 'Gun towers' };
   /* the words for a unit's match-ups, e.g. { beats: 'Scout cars, Field guns', fears: 'Heavy teams' } */
   function matchups(type) {
     const say = list => list.filter(k => k !== 'tower' || RULES.construct).map(k => PLURAL[k]).join(', ');
@@ -92,33 +123,35 @@
   }
   /* maps: ASCII rows plus a legend. units: [team, type, x, y, strength?]. demo: a mid-battle set-up for the attract mode. */
   const LEGEND = {
-    '.': ['plain'], '=': ['road'], '#': ['bridge'], '~': ['water'], 'w': ['woods'], '^': ['ridge'],
-    't': ['town', -1], 'c': ['town', 0], 'e': ['town', 1], 'f': ['factory', -1], 'F': ['factory', 0], 'G': ['factory', 1], 'C': ['hq', 0], 'E': ['hq', 1]
+    '.': ['plain'], '=': ['road'], '#': ['bridge'], '~': ['water'], 'w': ['woods'], '^': ['ridge'], 'g': ['grass'], 'h': ['hill'], 'u': ['hollow'],
+    't': ['town', -1], 'c': ['town', 0], 'e': ['town', 1], 'f': ['factory', -1], 'F': ['factory', 0], 'G': ['factory', 1],
+    'b': ['barracks', -1], 'B': ['barracks', 0], 'R': ['barracks', 1], 'a': ['airfield', -1], 'A': ['airfield', 0], 'Z': ['airfield', 1],
+    'C': ['hq', 0], 'E': ['hq', 1]
   };
   const MAPS = [{
     name: 'Millrace Crossing',
     rows: [
       '..^....w.~~....^^.',
-      '...ww....~~.e..w..',
-      '..t...t==##===G=E.',
-      '.^^....w.~~w.=....',
-      '.w..w.^.~~~^.=w.e.',
-      '...^.w.t##====.w..',
-      '..w.====##t.w.^...',
-      '.c.w=.^~~~.^.w..w.',
-      '....=.w~~.w....^^.',
-      '.C=F===##==t...t..',
-      '..w..c.~~....ww...',
+      '...ww..g.~~.e.gw..',
+      '..t.u.t==##===G=E.',
+      '.^^..a.w.~~wg=..R.',
+      '.w.gw.^u~~~.h=w.e.',
+      '.g.^.wht##====.w.g',
+      'g.w.====##thw.^.g.',
+      '.c.w=h.~~~u^.wg.w.',
+      '.B..=gw~~.w.a..^^.',
+      '.C=F===##==t.u.t..',
+      '..wg.c.~~.g..ww...',
       '.^^....~~.w....^..'
     ],
     funds: [0, 0],
-    units: [[0, 'rifle', 2, 8], [0, 'rifle', 4, 10], [0, 'scout', 5, 9], [0, 'tank', 4, 8],
-            [1, 'rifle', 15, 3], [1, 'rifle', 13, 1], [1, 'scout', 12, 2], [1, 'tank', 13, 3]],
+    units: [[0, 'rifle', 2, 8], [0, 'rifle', 4, 10], [0, 'engineer', 2, 10], [0, 'scout', 5, 9], [0, 'tank', 4, 8],
+            [1, 'rifle', 15, 3], [1, 'rifle', 13, 1], [1, 'engineer', 15, 1], [1, 'scout', 12, 2], [1, 'tank', 13, 3]],
     demo: {
       funds: [500, 500], day: 6,
-      own: [[2, 2, 0], [6, 2, 0], [7, 5, 0], [15, 9, 1], [11, 9, 1], [10, 6, 1]],
-      units: [[0, 'tank', 7, 6, 9], [0, 'tank', 6, 4, 10], [0, 'scout', 5, 6, 8], [0, 'gun', 5, 5, 10], [0, 'rifle', 7, 5, 10], [0, 'heavy', 6, 6, 7], [0, 'rifle', 6, 9, 10], [0, 'scout', 7, 2, 10], [0, 'gun', 4, 8, 10], [0, 'rifle', 3, 9, 10],
-              [1, 'tank', 10, 5, 10], [1, 'tank', 11, 7, 8], [1, 'scout', 12, 5, 9], [1, 'gun', 12, 6, 10], [1, 'rifle', 10, 6, 10], [1, 'heavy', 11, 5, 8], [1, 'rifle', 11, 2, 10], [1, 'scout', 10, 9, 10], [1, 'gun', 13, 3, 10], [1, 'rifle', 14, 2, 10]]
+      own: [[2, 2, 0], [6, 2, 0], [7, 5, 0], [5, 3, 0], [15, 9, 1], [11, 9, 1], [10, 6, 1], [12, 8, 1]],
+      units: [[0, 'tank', 7, 6, 9], [0, 'tank', 5, 4, 10], [0, 'scout', 5, 6, 8], [0, 'gun', 6, 5, 10], [0, 'rifle', 7, 5, 10], [0, 'heavy', 6, 6, 7], [0, 'rifle', 6, 9, 10], [0, 'scout', 7, 2, 10], [0, 'flak', 4, 6, 10], [0, 'engineer', 2, 10, 10], [0, 'gunship', 8, 4, 10],
+              [1, 'tank', 10, 5, 10], [1, 'tank', 12, 7, 8], [1, 'scout', 12, 5, 9], [1, 'gun', 11, 6, 10], [1, 'rifle', 10, 6, 10], [1, 'heavy', 11, 5, 8], [1, 'rifle', 11, 2, 10], [1, 'scout', 10, 9, 10], [1, 'flak', 13, 5, 10], [1, 'engineer', 15, 1, 10], [1, 'gunship', 9, 7, 10]]
     }
   }];
 
@@ -454,6 +487,8 @@
     v.paint((x, y, z, c) => z === 1 && c === PI.base && hash2(x * 3 + 7, y * 5 + 1) < 0.2, 'g1');
     v.paint((x, y, z, c) => z === 1 && c === PI.base && hash2(x * 7 + 2, y * 3 + 9) < 0.07, 'g3');
   }
+  /* engineers' stands are ringed in warning stripes so they are never mistaken for a rifle squad */
+  function hazardRim(v, cx, cy, rim) { v.paint((x, y, z, c) => z <= 1 && c === PI[rim] && Math.floor((Math.atan2(y - cy, x - cx) + Math.PI) * 11 / Math.PI) % 2 === 0, 'hz'); }
   /* one track along x on the y < half side (mirror copies it): a belt with rounded ends and cleats, a dark well with
      road wheels on its outer face */
   function track(v, x0, x1, wd, ht, wheel, hub, step) {
@@ -615,6 +650,83 @@
       t.box(31, 3, 6, 34, 5, 8, 'c4'); t.box(35, 3, 7, 35, 5, 8, 'ce');                                               // searchlight
       return { hull: makeModel(v), tur: makeModel(t, { zb: 16 }), piv: [0, 0, 16], muz: [26, 19] };
     },
+    c_engineer() {       // sappers: yellow hard hats on a striped stand, a cable drum, a survey lamp and a toolbox
+      const v = new Vox(42, 36, 30), K = Object.assign({}, KIT[0], { helm: 'hz', belt: 'hz' });
+      stand(v, 20.5, 17.5, 19.8, 16.8, 'c1'); hazardRim(v, 20.5, 17.5, 'c1');
+      figure(v, 22, 8, 2, K, { carry: 'steel', cap: 'hz', stripe: 1 });               // the foreman brings the toolbox
+      const zt = figure(v, 9, 25, 2, K, { kneel: 1, pack: 'c2' });                    // the linesman kneels at the drum
+      v.box(11, 28, zt + 3, 15, 28, zt + 3, 'c1'); v.set(16, 28, zt + 3, 'skin');
+      v.rod('y', 21, 21, 23, 7.5, 5.6, 'woodL'); v.rod('y', 29, 29, 23, 7.5, 5.6, 'woodL'); v.rod('y', 22, 28, 23, 7.5, 3.8, 'soot');     // cable drum
+      v.paint((x, y, z, c) => c === PI.soot && y % 2 === 0 && y >= 22 && y <= 28 && x >= 18 && x <= 28, 'gun');
+      v.box(22, 21, 7, 24, 21, 8, 'steel'); v.box(22, 29, 7, 24, 29, 8, 'steel');
+      v.box(19, 20, 2, 20, 30, 3, 'c2'); v.box(26, 20, 2, 27, 30, 3, 'c2');                                         // its cradle
+      v.line(18, 26, 6, 16, 28, zt + 3, 0.5, 'soot');
+      for (const [fx, fy] of [[36, 13], [30, 12], [33, 18]]) v.line(33, 14.5, 12, fx, fy, 2, 0.5, 'gun');           // survey lamp on a tripod
+      v.box(32, 14, 12, 34, 15, 14, 'c4'); v.box(35, 14, 13, 35, 15, 14, 'ce'); v.set(33, 14, 15, 'ce');
+      v.box(31, 25, 2, 31, 25, 11, 'woodD'); v.box(30, 25, 2, 32, 25, 4, 'steelL');                                 // a spade left standing
+      v.box(8, 9, 2, 14, 13, 4, 'c2'); v.box(8, 9, 5, 14, 13, 5, 'hz'); v.box(11, 9, 5, 11, 13, 5, 'soot');          // crate of charges
+      return { hull: makeModel(v), muz: [10, 12], muzs: [[8, -9.5, 12], [-5, 7.5, 10]] };
+    },
+    c_flak() {           // a low tracked carriage under four long barrels and a ring aerial
+      const v = new Vox(46, 28, 14);
+      track(v, 1, 44, 6, 8, 'steel', 'steelL', 6);
+      v.box(3, 0, 8, 41, 6, 8, 'c2'); v.box(40, 0, 7, 42, 6, 7, 'c2');
+      v.box(41, 2, 9, 41, 4, 9, 'steel'); v.box(42, 2, 9, 42, 4, 9, 'ce');
+      v.box(5, 1, 9, 12, 4, 10, 'c2'); v.box(5, 1, 11, 12, 4, 11, 'c5'); v.box(7, 1, 11, 7, 4, 11, 'hz'); v.box(10, 1, 11, 10, 4, 11, 'hz');     // ready-use ammunition
+      v.mirror();
+      v.box(2, 6, 2, 43, 21, 7, 'c2'); v.box(3, 5, 8, 41, 22, 9, 'c1');
+      v.wedge(40, 5, 7, 45, 22, 9, '+x', 'c1'); v.box(44, 7, 4, 45, 20, 6, 'c2');
+      v.box(3, 5, 9, 3, 22, 9, 'c5'); v.box(30, 5, 9, 30, 22, 9, 'c5');
+      v.box(32, 8, 10, 39, 19, 12, 'c1'); v.box(32, 8, 13, 39, 19, 13, 'c3'); v.box(40, 9, 11, 40, 18, 12, 'cg'); v.box(34, 7, 11, 37, 7, 12, 'cg'); v.box(34, 20, 11, 37, 20, 12, 'cg');   // cab
+      v.cyl(17.5, 13.5, 10, 10, 9.4, 'c2'); v.cyl(17.5, 13.5, 10, 10, 7.4, 'c5');                                   // traverse ring
+      v.rod('x', 0, 2, 9.5, 8.5, 1.2, 'gun'); v.rod('x', 0, 2, 18.5, 8.5, 1.2, 'gun');
+      const t = new Vox(52, 24, 24), cy = 11.5;
+      t.cyl(25.5, cy, 0, 2, 8.4, 'c1'); t.cyl(25.5, cy, 3, 3, 8.4, 'c3'); t.cyl(25.5, cy, 3, 3, 6.4, 'c2');
+      t.box(21, 1, 3, 29, 3, 10, 'c1'); t.box(21, 20, 3, 29, 22, 10, 'c1'); t.box(23, 1, 10, 27, 3, 10, 'c4'); t.box(23, 20, 10, 27, 22, 10, 'c4');   // trunnion cheeks
+      t.box(19, 5, 4, 27, 18, 8, 'gun'); t.box(17, 7, 5, 18, 16, 7, 'steel');                                       // breeches
+      for (const y of [6.5, 9.5, 13.5, 16.5]) { t.line(25, y, 7, 43, y, 19, 0.9, 'c3'); t.line(41, y, 17.7, 45, y, 20.3, 1.3, 'gun'); t.line(27, y, 8.3, 31, y, 11, 1.3, 'c2'); }
+      t.box(14, 9, 3, 17, 14, 6, 'c2'); t.box(14, 10, 7, 15, 13, 9, 'c5');                                          // gunner's seat
+      t.box(12, 11, 3, 12, 12, 17, 'steel');                                                                         // the halo: a ring aerial on a mast
+      for (let a = 0; a < 24; a++) { const x = 12.5 + Math.cos(a * TAU / 24) * 5, y = cy + Math.sin(a * TAU / 24) * 5; t.set(Math.round(x), Math.round(y), 18, a % 6 === 0 ? 'ce' : 'c4'); }
+      t.box(8, 11, 18, 17, 12, 18, 'c4'); t.set(12, 11, 19, 'ce'); t.set(12, 12, 19, 'ce');
+      return { hull: makeModel(v), tur: makeModel(t, { zb: 11 }), piv: [-5, 0, 11], muz: [19, 31] };
+    },
+    c_gunship() {        // a slim rotor craft: glass nose, stub wings with rocket pods, a long tail boom
+      const v = new Vox(52, 28, 19), cy = 13.5;
+      for (const y of [8, 19]) { v.box(17, y, 0, 37, y, 0, 'steel'); v.set(38, y, 1, 'steel'); v.set(16, y, 1, 'steel'); v.box(21, y, 1, 21, y, 3, 'gun'); v.box(33, y, 1, 33, y, 3, 'gun'); }     // skids
+      v.ell(29, cy, 8.5, 13, 5.4, 5.4, 'c1', 3);                                    // fuselage
+      v.paint((x, y, z, c) => c === PI.c1 && z <= 5, 'c2');
+      v.paint((x, y, z, c) => c === PI.c1 && (x === 22 || x === 23) && (v.skin(x, y, z) || v.open(x, y, z)), 'c4');                 // recognition band
+      v.ell(38, cy, 9.5, 6.4, 4.4, 4, 'cg', 7); v.paint((x, y, z, c) => c === PI.cg && (x === 37 || (y === 13 || y === 14) && z >= 12), 'c5');   // canopy and its frame
+      v.ell(42, cy, 6.5, 4.6, 3.4, 3, 'c2', 4); v.box(45, 13, 4, 49, 14, 5, 'gun'); v.box(44, 12, 3, 45, 15, 5, 'c5');                // nose and chin gun
+      v.rod('x', 2, 18, cy, 9.5, 1.9, 'c2'); v.rod('x', 10, 18, cy, 9.5, 2.5, 'c1'); v.box(2, 13, 11, 12, 14, 11, 'c3');             // tail boom
+      for (let z = 9; z <= 17; z++) v.box(1 + Math.max(0, z - 13), 13, z, 6 + Math.floor((z - 9) / 3), 14, z, z >= 16 ? 'c4' : 'c1');   // fin
+      v.box(0, 11, 9, 4, 16, 9, 'c2');                                                                                               // tailplane
+      for (let i = 0; i < 4; i++) { const a = i * TAU / 4 + 0.5; v.line(3, 11, 13, 3 + Math.cos(a) * 3.4, 11, 13 + Math.sin(a) * 3.4, 0.5, 'steelL'); } v.set(3, 11, 13, 'gun');     // tail rotor
+      v.box(24, 3, 7, 31, 24, 7, 'c2'); v.box(25, 4, 8, 30, 23, 8, 'c1');                                                            // stub wings
+      for (const y of [3.5, 23.5]) { v.rod('x', 22, 33, y, 5.5, 2, 'c3'); v.rod('x', 34, 34, y, 5.5, 2, 'soot'); v.rod('x', 28, 28, y, 5.5, 2.3, 'c5'); v.set(34, Math.round(y), 5, 'ce'); }
+      v.box(21, 10, 13, 32, 17, 14, 'c2'); v.box(21, 11, 15, 31, 16, 15, 'c3'); v.box(20, 11, 13, 20, 12, 14, 'soot'); v.box(20, 15, 13, 20, 16, 14, 'soot');     // engine housing
+      v.cyl(27.5, cy, 16, 17, 1.3, 'steel');                                                                                         // mast
+      const t = new Vox(50, 50, 3), c = 24.5;
+      t.cyl(c, c, 0, 1, 2.4, 'steel'); t.cyl(c, c, 2, 2, 1.4, 'c4');
+      for (let i = 0; i < 4; i++) { const a = i * TAU / 4; for (let q = 2; q <= 24; q++) for (let s = -1; s <= 1; s++) { const x = Math.round(c + Math.cos(a) * q - Math.sin(a) * s * 0.9), y = Math.round(c + Math.sin(a) * q + Math.cos(a) * s * 0.9); t.set(x, y, 1, q >= 22 ? 'hz' : q < 5 ? 'steel' : 'gun'); } }
+      return { hull: makeModel(v), rot: makeModel(t, { zb: 18 }), rpiv: [2, 0, 18], spin: 12, muz: [10, 6], muzs: [[9, -10, 5], [9, 10, 5]] };
+    },
+    c_fighter() {        // a dart: needle nose, swept wings, twin fins and a cyan jet
+      const v = new Vox(50, 40, 13), cy = 19.5;
+      for (let x = 5; x <= 48; x++) { const r = x > 34 ? 2.9 * Math.sqrt(Math.max(0, 1 - (x - 34) / 15)) : x < 9 ? 2.2 : 2.9; if (r > 0.3) v.rod('x', x, x, cy, 4.5, Math.max(0.6, r), x > 44 ? 'c5' : 'c1'); }
+      v.paint((x, y, z, c) => c === PI.c1 && z <= 3, 'c2');
+      v.ell(33, cy, 7, 6, 1.8, 1.7, 'cg', 7); v.box(27, 19, 7, 30, 20, 8, 'c3');                                    // canopy and spine
+      for (let x = 7; x <= 31; x++) { const sp = Math.round((31 - x) * 0.74) + 2, tip = x <= 9; v.box(x, Math.round(cy - 0.5 - sp), 4, x, Math.round(cy + 0.5 + sp), 4, 'c1'); if (!tip) { v.set(x, Math.round(cy - 0.5 - sp), 4, 'c4'); v.set(x, Math.round(cy + 0.5 + sp), 4, 'c4'); } }      // swept wings, pale leading edges
+      v.paint((x, y, z, c) => z === 4 && c === PI.c1 && Math.abs(y - cy) > 3 && (x === 12 || x === 13), 'c2');     // flap line
+      v.paint((x, y, z, c) => z === 4 && c === PI.c1 && Math.abs(Math.abs(y - cy) - 10) < 1.6 && x >= 14 && x <= 18, 'c4');   // wing flashes
+      v.box(7, 1, 4, 9, 2, 5, 'ce'); v.box(7, 37, 4, 9, 38, 5, 'ce');                                                // wingtip lamps
+      for (const y of [16, 23]) for (let z = 6; z <= 11; z++) v.box(5 + Math.max(0, z - 8), y, z, 11 - Math.floor((z - 6) / 2), y, z, z >= 10 ? 'c4' : 'c2');     // twin fins
+      v.box(3, 15, 4, 8, 24, 4, 'c2');                                                                                // tailplane
+      v.box(3, 18, 3, 4, 21, 6, 'c5'); v.box(2, 18, 3, 2, 21, 6, 'ce');                                               // the jet pipe
+      v.box(20, 12, 3, 27, 13, 3, 'gun'); v.box(20, 26, 3, 27, 27, 3, 'gun'); v.set(28, 12, 3, 'ce'); v.set(28, 27, 3, 'ce');     // wing guns
+      return { hull: makeModel(v), muz: [14, 3], muzs: [[4, -7, 3], [4, 7, 3]] };
+    },
 
     /* ---------- Ember Foundry: riveted round hulls, smokestacks, coil emitters ---------- */
     e_rifle() {
@@ -741,6 +853,84 @@
       t.rod('x', 49, 51, cy, 3.5, 2.4, 'e3'); t.rod('x', 52, 52, cy, 3.5, 1.3, 'ee');
       return { hull: makeModel(v), tur: makeModel(t, { zb: 16 }), piv: [0, 0, 16], muz: [25, 20] };
     },
+    e_engineer() {       // tinkers: a smith with a sledge, a mate with a girder, an anvil, a forge barrel
+      const v = new Vox(42, 36, 30), K = Object.assign({}, KIT[1], { belt: 'hz', coat: 'wood', trim: 'e3' });
+      stand(v, 20.5, 17.5, 19.8, 16.8, 'e1'); hazardRim(v, 20.5, 17.5, 'e1');
+      const zt = figure(v, 21, 9, 2, K, { stripe: 1 });                               // the smith, sledge over the shoulder
+      v.line(23, 12, zt + 4, 17, 12, zt + 11, 0.5, 'woodD'); v.box(15, 11, zt + 11, 18, 13, zt + 13, 'steel'); v.box(15, 11, zt + 13, 18, 13, zt + 13, 'steelL');
+      figure(v, 9, 25, 2, K, { carry: 'e2', cap: 'e3', pack: 'woodD' });              // the mate carries a girder
+      v.box(13, 20, 10, 14, 31, 11, 'steel'); v.box(13, 20, 12, 14, 31, 12, 'steelL');
+      v.box(29, 20, 2, 34, 25, 3, 'gun'); v.box(30, 21, 4, 33, 24, 5, 'gun'); v.box(28, 20, 6, 36, 25, 7, 'steel'); v.box(37, 22, 7, 38, 23, 7, 'steel'); v.box(28, 20, 7, 36, 25, 7, 'steelL');   // anvil
+      v.set(31, 22, 8, 'ee'); v.set(32, 23, 8, 'ee');
+      v.cyl(31.5, 9.5, 2, 6, 3, 'woodD'); v.cyl(31.5, 9.5, 4, 4, 3.3, 'e3'); v.cyl(31.5, 9.5, 7, 7, 2.2, 'soot'); v.set(31, 9, 7, 'ee'); v.set(32, 10, 7, 'ee'); v.set(32, 9, 8, 'eo');      // forge barrel
+      v.box(22, 28, 2, 30, 31, 3, 'steel'); v.box(23, 28, 4, 29, 30, 4, 'steelL'); v.box(22, 29, 2, 30, 29, 3, 'gun');        // girders
+      return { hull: makeModel(v), muz: [10, 12], muzs: [[6, -8.5, 12], [-6, 7.5, 12]] };
+    },
+    e_flak() {           // a boiler wagon under a riveted drum and two fat coil barrels
+      const v = new Vox(44, 28, 22);
+      track(v, 1, 42, 6, 8, 'e2', 'e3', 7);
+      v.box(3, 0, 8, 40, 5, 8, 'e2'); v.paint((x, y, z) => z === 8 && y === 0 && x % 3 === 1, 'e3');
+      v.mirror();
+      v.box(2, 6, 2, 41, 21, 8, 'e1'); v.box(2, 5, 9, 40, 22, 10, 'e1'); v.box(2, 5, 10, 40, 22, 10, 'e3'); v.box(4, 7, 10, 38, 20, 10, 'e2');
+      v.paint((x, y, z, c) => c === PI.e1 && z === 9 && x % 3 === 0 && (y === 5 || y === 22), 'e3');
+      v.wedge(38, 6, 3, 43, 21, 9, '+x', 'e3'); v.paint((x, y, z, c) => c === PI.e3 && x >= 38 && z < 10 && (y === 10 || y === 17), 'e5');
+      v.cyl(4.5, 13.5, 11, 18, 2, 'e2'); v.cyl(4.5, 13.5, 15, 15, 2.4, 'e3'); v.cyl(4.5, 13.5, 19, 19, 2.6, 'e2'); v.cyl(4.5, 13.5, 20, 20, 1.6, 'soot');      // one tall stack
+      v.box(0, 11, 3, 1, 16, 7, 'e5'); v.box(0, 12, 4, 0, 15, 6, 'ee');
+      v.box(33, 9, 11, 37, 18, 12, 'e2'); v.box(33, 9, 13, 37, 18, 13, 'e3'); v.box(38, 11, 12, 38, 16, 12, 'ee');            // driver's hood
+      v.cyl(19.5, 13.5, 11, 11, 9, 'e3'); v.cyl(19.5, 13.5, 11, 11, 7.4, 'e5');
+      const t = new Vox(50, 24, 26), cy = 11.5;
+      t.cyl(24.5, cy, 0, 6, 8, 'e1'); t.cyl(24.5, cy, 2, 2, 8.5, 'e3'); t.cyl(24.5, cy, 6, 6, 8.5, 'e3'); t.cyl(24.5, cy, 7, 7, 6.6, 'e2');
+      t.paint((x, y, z, c) => c === PI.e1 && (z === 1 || z === 4) && (x + y) % 2 === 0 && t.skin(x, y, z), 'e3');
+      for (const y of [6.5, 16.5]) {
+        t.line(24, y, 7, 40, y, 21, 1.8, 'e2');
+        for (const k of [0.3, 0.52, 0.74]) t.line(24 + 16 * k - 0.4, y, 7 + 14 * k - 0.4, 24 + 16 * k + 0.4, y, 7 + 14 * k + 0.4, 2.9, 'eo');
+        t.line(39.5, y, 20.5, 41.5, y, 22.3, 2.3, 'e3'); t.set(42, Math.round(y), 23, 'ee'); t.set(42, Math.floor(y), 23, 'ee'); t.set(43, Math.round(y), 24, 'ee');
+      }
+      t.box(19, 9, 7, 24, 14, 10, 'e5'); t.box(20, 10, 11, 23, 13, 11, 'e3');                                               // breech box
+      t.cyl(15.5, cy, 7, 8, 3, 'e3'); t.cyl(15.5, cy, 9, 9, 1.4, 'e5'); t.box(13, 11, 9, 18, 12, 9, 'e5');                    // hand wheel
+      return { hull: makeModel(v), tur: makeModel(t, { zb: 12 }), piv: [-2.5, 0, 12], muz: [17, 35] };
+    },
+    e_gunship() {        // a flying boiler: a fat riveted body, a brass nose with a porthole, three broad blades
+      const v = new Vox(50, 30, 21), cy = 14.5;
+      for (const y of [8, 21]) { v.box(14, y, 0, 36, y, 0, 'e3'); v.set(37, y, 1, 'e3'); v.set(38, y, 2, 'e3'); v.set(13, y, 1, 'e3'); v.box(19, y, 1, 19, y, 3, 'e5'); v.box(31, y, 1, 31, y, 3, 'e5'); }     // brass runners
+      v.rod('x', 13, 35, cy, 9.5, 6.6, 'e1', 3); v.ell(36, cy, 9.5, 6, 6.6, 6.6, 'e3', 3); v.ell(13, cy, 9.5, 3.4, 6.6, 6.6, 'e2', 3);            // the boiler
+      for (const bx of [16, 24, 32]) v.rod('x', bx, bx, cy, 9.5, 7, 'e3', 4);
+      v.paint((x, y, z, c) => c === PI.e1 && (x === 17 || x === 23 || x === 25 || x === 31) && (y + z) % 3 === 0 && (v.skin(x, y, z) || v.open(x, y, z)), 'e3');
+      v.paint((x, y, z, c) => c === PI.e3 && x >= 39 && Math.hypot(y - cy, z - 10) < 2.6, 'cg'); v.paint((x, y, z, c) => c === PI.e3 && x >= 38 && Math.abs(Math.hypot(y - cy, z - 10) - 3.2) < 0.6, 'e5');     // porthole
+      v.box(9, 12, 6, 10, 17, 12, 'e5'); v.box(9, 13, 7, 9, 16, 11, 'ee'); v.box(9, 14, 7, 9, 15, 11, 'e5');                                    // firebox at the back
+      v.rod('x', 2, 10, cy, 10.5, 1.6, 'e2'); v.box(2, 14, 12, 6, 15, 12, 'e3');                                                               // short tail
+      for (let z = 8; z <= 18; z++) v.box(0, 14, z, 4 - Math.floor(Math.abs(z - 13) / 2), 15, z, z % 4 === 0 ? 'e4' : 'e3');                    // brass vane
+      v.box(0, 9, 10, 3, 20, 10, 'e2');
+      v.cyl(16.5, 10.5, 15, 19, 1.6, 'e2'); v.cyl(16.5, 10.5, 18, 18, 2, 'e3'); v.cyl(16.5, 10.5, 20, 20, 1.3, 'soot');                          // smokestack
+      for (const y of [4, 23]) { v.box(20, y, 5, 31, y + 2, 8, 'e2'); v.box(20, y, 8, 31, y + 2, 8, 'e5'); v.box(32, y, 6, 32, y + 2, 7, 'ee'); v.box(26, y, 5, 26, y + 2, 8, 'e3'); }     // rocket boxes
+      v.box(24, 7, 8, 28, 22, 8, 'e5');
+      v.cyl(26.5, cy, 16, 18, 1.6, 'e5'); v.cyl(26.5, cy, 17, 17, 2.4, 'e3');                                                                   // mast
+      v.box(40, 13, 4, 44, 16, 5, 'e5'); v.set(45, 14, 5, 'ee'); v.set(45, 15, 5, 'ee');                                                        // chin nozzle
+      const t = new Vox(50, 50, 3), c = 24.5;
+      t.cyl(c, c, 0, 1, 2.8, 'e3'); t.cyl(c, c, 2, 2, 1.6, 'e4');
+      for (let i = 0; i < 3; i++) { const a = i * TAU / 3 + 0.3; for (let q = 2; q <= 24; q++) { const hw = q < 6 ? 0.8 : 1.3 + (q - 6) * 0.05; for (let s = -2; s <= 2; s++) { if (Math.abs(s) > hw) continue; const x = Math.round(c + Math.cos(a) * q - Math.sin(a) * s), y = Math.round(c + Math.sin(a) * q + Math.cos(a) * s); t.set(x, y, 1, q >= 22 ? 'e4' : q < 6 ? 'e5' : s === 0 ? 'e3' : 'e2'); } } }
+      return { hull: makeModel(v), rot: makeModel(t, { zb: 19 }), rpiv: [2, 0, 19], spin: 10, muz: [10, 6], muzs: [[9, -9.5, 6], [9, 9.5, 6]], smoke: [[16.5, 10.5, 21]] };
+    },
+    e_fighter() {        // a stubby biplane: brass cowl, wooden propeller, struts and a pilot in the open
+      const v = new Vox(48, 40, 16), cy = 19.5;
+      v.rod('x', 6, 36, cy, 5.5, 3.3, 'e1', 2); v.ell(8, cy, 5.5, 5, 2.6, 2.8, 'e2', 2);                             // fuselage
+      v.paint((x, y, z, c) => c === PI.e1 && (x === 14 || x === 30) && (v.skin(x, y, z) || v.open(x, y, z)), 'e3');
+      v.rod('x', 37, 40, cy, 5.5, 3.7, 'e3', 1); v.rod('x', 41, 41, cy, 5.5, 2, 'e5');                                 // cowl
+      v.box(42, 19, 5, 43, 20, 6, 'e3'); for (let i = -5; i <= 5; i++) { v.set(43, Math.round(cy + i * 0.9), Math.round(5.5 + i * 0.45), 'woodL'); v.set(43, Math.round(cy - i * 0.45), Math.round(5.5 + i * 0.9), 'woodL'); }     // propeller
+      v.box(24, 2, 3, 32, 37, 3, 'e2'); v.box(24, 2, 3, 24, 37, 3, 'e5'); v.box(26, 2, 3, 30, 4, 3, 'e3'); v.box(26, 35, 3, 30, 37, 3, 'e3');     // lower wing
+      v.box(26, 1, 12, 35, 38, 12, 'e1'); v.box(35, 1, 12, 35, 38, 12, 'e3'); v.box(29, 1, 12, 31, 38, 12, 'e4'); v.box(26, 17, 12, 35, 22, 12, 'e2');      // upper wing with a pale stripe
+      v.paint((x, y, z, c) => z === 12 && c === PI.e4 && Math.abs(y - cy) < 4, 'e2');
+      for (const y of [7, 32]) for (const x of [27, 32]) v.box(x, y, 4, x, y, 11, 'woodD');                           // struts
+      for (const y of [17, 22]) v.box(30, y, 9, 30, y, 11, 'woodD');
+      v.box(20, 18, 8, 23, 21, 8, 0); v.box(20, 18, 7, 23, 21, 7, 'e5'); v.box(21, 18, 8, 22, 21, 10, 'skin'); v.box(21, 18, 8, 21, 21, 10, 'hair'); v.box(20, 17, 11, 23, 22, 11, 'e3'); v.box(21, 18, 12, 22, 21, 12, 'e4'); v.box(23, 18, 9, 23, 21, 9, 'eo');     // the pilot
+      v.box(24, 18, 9, 24, 21, 10, 'cg');
+      v.box(2, 13, 6, 7, 26, 6, 'e2'); v.box(2, 13, 6, 2, 26, 6, 'e3');                                                // tailplane
+      for (let z = 7; z <= 12; z++) v.box(1, 19, z, 6 - Math.floor((z - 7) * 0.7), 20, z, z >= 11 ? 'e4' : 'e3');      // rudder
+      for (const y of [16, 23]) { v.box(31, y, 8, 36, y, 8, 'e5'); v.set(30, y, 8, 'soot'); v.set(29, y, 9, 'ee'); }   // exhaust stacks
+      v.box(33, 17, 9, 37, 17, 9, 'gun'); v.box(33, 22, 9, 37, 22, 9, 'gun');                                          // cowl guns
+      v.box(26, 14, 0, 28, 15, 2, 'tyre'); v.box(26, 24, 0, 28, 25, 2, 'tyre'); v.box(27, 14, 2, 27, 15, 3, 'e5'); v.box(27, 24, 2, 27, 25, 3, 'e5');       // wheels
+      return { hull: makeModel(v), muz: [14, 9], muzs: [[14, -2.5, 9], [14, 2.5, 9]] };
+    },
 
     /* ---------- buildings. Only the top and the two faces along y are ever seen (they are set down facing east or
        west), so doors and windows go on both of those. 'ro', 'ro2' and 'tr' take the owner's colours ---------- */
@@ -862,6 +1052,50 @@
       for (let x = 4; x <= 44; x += 8) v.box(x, 46, 0, x, 46, 4, 'woodD'); v.box(4, 46, 3, 44, 46, 3, 'wood'); v.box(20, 46, 3, 28, 46, 3, 0);
       return { hull: makeModel(v, { solo: 1 }), pole: [44.5, 4.5, 2] };
     },
+    barracks() {  // a long low bunkhouse, a bell tent, a sandbagged yard with a flagpole and a rifle rack
+      const v = new Vox(48, 48, 22);
+      v.box(3, 7, 0, 35, 23, 7, 'w2'); v.box(3, 7, 0, 35, 23, 0, 'cn');
+      v.paint((x, y, z, c) => c === PI.w2 && z % 2 === 1 && (y === 7 || y === 23), 'w1');                               // weatherboards
+      for (const y of [7, 23]) {
+        for (const x of [6, 12, 24, 30]) { v.box(x - 1, y, 2, x + 3, y, 6, 'woodD'); v.box(x, y, 3, x + 2, y, 5, 'win'); v.set(x + 1, y, 4, 'woodD'); }
+        v.box(16, y, 1, 21, y, 7, 'tr'); v.box(17, y, 1, 20, y, 6, 'dr'); v.set(20, y, 3, 'e3');
+        for (const x of [3, 35]) v.box(x, y, 0, x, y, 7, 'woodD');
+      }
+      v.box(16, 24, 0, 21, 25, 0, 'cn');
+      v.gable(2, 6, 8, 36, 24, 5, 'x', 'ro', 'ro2'); v.box(2, 15, 13, 36, 15, 13, 'tr'); v.box(2, 6, 8, 2, 24, 8, 'tr'); v.box(36, 6, 8, 36, 24, 8, 'tr');
+      v.box(28, 10, 9, 30, 12, 15, 'b1'); v.box(28, 10, 12, 30, 12, 12, 'b2'); v.box(27, 9, 16, 31, 13, 16, 'cnD'); v.box(29, 11, 17, 29, 11, 17, 'soot');     // stove chimney
+      v.cone(41.5, 14.5, 0, 9, 5.6, 0.8, 'tarp'); v.paint((x, y, z, c) => c === PI.tarp && (Math.round(Math.atan2(y - 14.5, x - 41.5) * 2.6) & 1) === 0, 'tarpD'); v.box(41, 14, 10, 42, 15, 11, 'woodD'); v.box(40, 19, 0, 43, 20, 4, 'dr');     // bell tent
+      for (let x = 3; x <= 45; x += 5) {      // the sandbag wall across the front, with a gate
+        if (x >= 17 && x <= 26) continue;
+        v.ell(x + 2, 43, 0.8, 2.9, 2.2, 1.5, 'sb1'); v.ell(x + 4.5, 43, 2.6, 2.6, 2, 1.3, x % 2 ? 'sb2' : 'sb1');
+      }
+      v.paint((x, y, z, c) => c === PI.sb1 && y > 40 && (x + z) % 5 === 0, 'sb2');
+      for (const x of [15, 28]) { v.box(x, 43, 0, x, 43, 7, 'woodD'); v.set(x, 43, 8, 'tr'); }                          // gate posts
+      v.cyl(40.5, 33.5, 0, 1, 2.2, 'cn'); v.cyl(40.5, 33.5, 2, 2, 1.2, 'cnD');                                           // flagpole footing
+      v.box(6, 31, 0, 6, 31, 6, 'woodD'); v.box(14, 31, 0, 14, 31, 6, 'woodD'); v.box(6, 31, 6, 14, 31, 6, 'wood');       // rifle rack
+      for (const x of [8, 10, 12]) v.line(x, 32, 0, x, 31, 8, 0.4, 'gun');
+      v.box(21, 30, 0, 26, 34, 3, 'wood'); v.box(21, 30, 4, 26, 34, 4, 'woodL'); v.box(21, 32, 4, 26, 32, 4, 'woodD'); v.box(27, 31, 0, 30, 34, 1, 'tarp');     // crates and a bedroll
+      v.cyl(33.5, 37.5, 0, 6, 0.6, 'woodD'); v.cyl(33.5, 37.5, 7, 9, 3, 'w3'); v.cyl(33.5, 37.5, 8, 8, 2, 'roE'); v.cyl(33.5, 37.5, 8, 8, 0.9, 'w3');          // practice target
+      return { hull: makeModel(v, { solo: 1 }), pole: [40.5, 33.5, 3], smoke: [[29, 11, 18]] };
+    },
+    airfield() {  // a hangar and a watch hut at the back of the strip, a windsock and fuel at the side
+      const v = new Vox(48, 48, 24);
+      v.box(2, 3, 0, 27, 19, 5, 'cn'); v.box(2, 3, 0, 27, 19, 0, 'cnD');
+      v.rod('x', 2, 27, 11, 5, 9.2, 'ro', 6); v.paint((x, y, z, c) => c === PI.ro && x % 5 === 2, 'ro2'); v.paint((x, y, z, c) => (c === PI.ro || c === PI.ro2) && (x === 2 || x === 27), 'tr');     // barrel roof
+      for (const y of [3, 19]) { v.box(7, y, 1, 22, y, 5, 'dr'); for (const x of [10, 14, 18]) v.box(x, y, 1, x, y, 5, 'drL'); v.box(6, y, 6, 23, y, 6, 'tr'); for (let x = 6; x <= 23; x++) if (x % 2) v.set(x, y, 5, 'hz'); }
+      v.box(12, 10, 14, 17, 12, 14, 'gl');                                                                               // skylight
+      v.box(32, 4, 0, 41, 12, 9, 'w3'); v.box(32, 4, 0, 41, 12, 0, 'cn'); v.box(31, 3, 10, 42, 13, 10, 'tr');            // watch hut
+      v.box(32, 4, 11, 41, 12, 13, 'gl'); for (const [x, y] of [[32, 4], [41, 4], [32, 12], [41, 12], [36, 4], [37, 12], [36, 12], [37, 4]]) v.box(x, y, 11, x, y, 13, 'gun');
+      v.box(31, 3, 14, 42, 13, 14, 'ro'); v.box(33, 5, 15, 40, 11, 15, 'ro2');
+      v.box(36, 8, 16, 37, 9, 19, 'steel'); v.box(36, 8, 20, 37, 9, 21, 'win'); v.set(36, 8, 22, 'steelL');             // beacon
+      v.box(35, 12, 1, 37, 12, 6, 'dr'); v.box(39, 12, 4, 40, 12, 6, 'win'); v.box(33, 4, 4, 35, 4, 6, 'win');
+      v.box(44, 40, 0, 44, 40, 15, 'steelL'); v.cyl(44, 40, 0, 0, 1.6, 'cn');                                            // windsock
+      for (let i = 0; i < 9; i++) { const r = 2 - i * 0.16; v.rod('x', 43 - i, 43 - i, 40, 13.6 - i * 0.22, r, Math.floor(i / 2) % 2 ? 'w3' : 'eo'); }
+      for (const [x, y, k] of [[33.5, 18.5, 'tr'], [37.5, 19.5, 'steel'], [35.5, 22.5, 'tr']]) { v.cyl(x, y, 0, 5, 2, k); v.cyl(x, y, 3, 3, 2.2, 'cnD'); v.cyl(x, y, 6, 6, 2, 'steelL'); }     // fuel drums
+      v.rod('x', 39, 45, 26.5, 3.5, 2.6, 'steel', 1); v.box(40, 25, 0, 41, 28, 1, 'tyre'); v.box(44, 25, 0, 45, 28, 1, 'tyre'); v.box(39, 26, 6, 45, 27, 6, 'hz');      // bowser
+      for (const x of [3, 14, 25, 36]) { v.set(x, 45, 0, 'win'); v.set(x, 28, 0, 'win'); }                               // strip lamps
+      return { hull: makeModel(v, { solo: 1 }), pole: [3.5, 20.5, 4] };
+    },
     bridge() {
       const v = new Vox(56, 36, 10);
       for (const x of [9, 10, 11, 12, 43, 44, 45, 46]) { v.box(x, 3, 0, x, 32, 2, 'r2'); v.box(x, 1, 0, x, 2, 1, 'r1'); v.box(x, 33, 0, x, 34, 1, 'r1'); }     // stone piers
@@ -967,6 +1201,37 @@
     v.paint((x, y, z, cc) => cc === PI.g1 && hash2(x * 5, y * 9) < 0.14, 'g3');
     return { hull: makeModel(v, { solo: 1 }) };
   }
+  /* a hill: a grassy mound with a flat top eight slices up, where a unit stands. The baker's light gives it a bright
+     flank on the left and a dark one on the right; the paint adds a pale brow and an earth bank at the foot */
+  function buildHill(seed) {
+    const v = new Vox(52, 52, 9), c = 25.5;
+    for (let y = 0; y < 52; y++) for (let x = 0; x < 52; x++) {
+      const dx = (x - c) / 26, dy = (y - c) / 25.6, e = 1 - Math.hypot(dx, dy) - (vnoise(x * 0.13 + seed, y * 0.13) - 0.5) * 0.14;
+      if (e <= 0.02) continue;
+      const hgt = clamp(Math.round(e / 0.3 * 8 + (vnoise(x * 0.4, y * 0.4 + seed) - 0.5) * 0.9), 1, 8), n = vnoise(x * 0.22 + seed * 3, y * 0.22);
+      for (let z = 0; z < hgt; z++) {
+        const top = z === hgt - 1;
+        v.set(x, y, z, !top ? (z < 2 ? 'dirtD' : 'dirt') : hgt >= 8 ? (n > 0.62 ? 'g3' : n < 0.36 ? 'g2' : 'g1') : hgt >= 6 ? 'l7' : hgt >= 3 ? 'g1' : 'g2');
+      }
+    }
+    v.paint((x, y, z, cc) => z === 7 && cc !== PI.l7 && hash2(x * 5 + seed, y * 7) < 0.05, 'l7');
+    v.paint((x, y, z, cc) => z === 7 && hash2(x * 3, y * 11 + seed) < 0.012, 'l8');
+    v.paint((x, y, z, cc) => z < 6 && z > 0 && v.open(x, y, z) && hash2(x * 9 + seed, y * 5) < 0.06, 'dirt');
+    return { hull: makeModel(v, { solo: 1 }) };
+  }
+  /* tall grass: clumps of blades a unit stands in, as a far half and a near half */
+  function buildGrass(seed) {
+    const r = AG.u.rng(seed), v = new Vox(52, 52, 13), cols = ['l7', 'l3', 'l8', 'l7', 'g3'];
+    for (let gy = 0; gy < 6; gy++) for (let gx = 0; gx < 6; gx++) {
+      if (r() < 0.12) continue;
+      const x = 5 + gx * 8.4 + (gy & 1) * 3 + (r() - 0.5) * 5, y = 4 + gy * 8.6 + (r() - 0.5) * 5, hgt = 6 + Math.floor(r() * 5), col = cols[Math.floor(r() * cols.length)];
+      v.cone(x, y, 0, hgt, 2.3, 0.5, col);
+      for (let b = 0; b < 3; b++) { const a = r() * TAU, d = 1.5 + r() * 1.5, h2 = hgt - 1 - Math.floor(r() * 3); v.line(x + Math.cos(a) * 0.8, y + Math.sin(a) * 0.8, 0, x + Math.cos(a) * d, y + Math.sin(a) * d, h2, 0.5, cols[Math.floor(r() * cols.length)]); }
+      if (r() < 0.3) { v.set(Math.round(x), Math.round(y), hgt + 1, 'l8'); v.set(Math.round(x), Math.round(y), hgt + 2, 'l5'); }      // a seed head
+    }
+    v.paint((x, y, z) => z <= 1, 'g2'); v.paint((x, y, z, cc) => z === 2 && cc !== PI.l8, 'l1');
+    return [{ hull: makeModel(v.half(0), { solo: 1 }) }, { hull: makeModel(v.half(1), { solo: 1 }) }];
+  }
   const MODELS = {};
   function model(id) {
     let m = MODELS[id];
@@ -975,9 +1240,11 @@
       else if (id.startsWith('ridge')) m = buildRidge(31 + (+id[5]) * 13);
       else if (id.startsWith('redoubt')) { const p = buildRedoubt(); MODELS.redoubt0 = p[0]; MODELS.redoubt1 = p[1]; m = MODELS[id]; }
       else if (id.startsWith('site')) { const p = buildSite(); MODELS.site0 = p[0]; MODELS.site1 = p[1]; m = MODELS[id]; }
+      else if (id.startsWith('hill')) m = buildHill(5 + (+id[4]) * 17);
+      else if (id.startsWith('grass')) { const k = id[5], p = buildGrass(41 + (+k) * 23); MODELS['grass' + k + '0'] = p[0]; MODELS['grass' + k + '1'] = p[1]; m = MODELS[id]; }
       else m = BUILD[id]();
       MODELS[id] = m;
-      m.top = Math.max(m.hull.tall, m.tur ? m.tur.zb + m.tur.tall : 0);
+      m.top = Math.max(m.hull.tall, m.tur ? m.tur.zb + m.tur.tall : 0, m.rot ? m.rot.zb + m.rot.tall : 0);
     }
     return m;
   }
@@ -992,7 +1259,9 @@
     const s = scale || S; shadowFrame(M, k);
     c.drawImage(FR.c, FR.x, FR.y, M.scw, M.sch, Math.round(sx - (M.socx + 0.5) * s), Math.round(sy - (M.socy + 0.5) * s), M.scw * s, M.sch * s);
   }
-  /* a whole unit (hull plus turret) at a heading; ta is the turret's own heading, rec its recoil in art px */
+  let CLOCK = 0;                       // the scene's time, for rotors
+  /* a whole unit (hull plus turret, or hull plus a turning rotor) at a heading; ta is the turret's own heading, rec
+     its recoil in art px */
   function blitUnit(c, m, V, a, ta, sx, sy, scale, rec) {
     const s = scale || S, k = yawFrame(a);
     blit(c, m.hull, V, k, sx, sy, s);
@@ -1000,12 +1269,18 @@
       const q = k * TAU / YAWS, ca = Math.cos(q), sa = Math.sin(q), p = m.piv, r = rec || 0;
       blit(c, m.tur, V, yawFrame(ta), sx + (p[0] * ca - p[1] * sa - Math.cos(ta) * r) * s, sy + ((p[0] * sa + p[1] * ca - Math.sin(ta) * r) * SQ - p[2]) * s, s);
     }
+    if (m.rot) { const q = k * TAU / YAWS, p = m.rpiv; blit(c, m.rot, V, yawFrame(CLOCK * m.spin), sx + (p[0] * Math.cos(q) - p[1] * Math.sin(q)) * s, sy + ((p[0] * Math.sin(q) + p[1] * Math.cos(q)) * SQ - p[2]) * s, s); }
   }
-  function blitUnitShadow(c, m, a, ta, sx, sy, scale) {
+  /* air: how far above the ground the model flies, in art px; its shadow is thrown that much further along the light */
+  function blitUnitShadow(c, m, a, ta, sx, sy, scale, air) {
     const s = scale || S, k = yawFrame(a);
+    if (air) { sx += Math.round(air * SHX * 0.5) * s; sy += Math.round(air * SHY * 0.5) * s; }
     blitShadow(c, m.hull, k, sx, sy, s);
     if (m.tur) { const q = k * TAU / YAWS, p = m.piv; blitShadow(c, m.tur, yawFrame(ta), sx + (p[0] * Math.cos(q) - p[1] * Math.sin(q)) * s, sy + (p[0] * Math.sin(q) + p[1] * Math.cos(q)) * SQ * s, s); }
+    if (m.rot) { const q = k * TAU / YAWS, p = m.rpiv; blitShadow(c, m.rot, yawFrame(CLOCK * m.spin), sx + (p[0] * Math.cos(q) - p[1] * Math.sin(q)) * s, sy + (p[0] * Math.sin(q) + p[1] * Math.cos(q)) * SQ * s, s); }
   }
+  const ALT = { gunship: 24, fighter: 30 };      // how high aircraft fly over the table, in art px
+  const isAir = u => UNITS[u.type].mt === 'air';
 
   /* ====================================================================================================
      BATTLE RULES (no drawing in here: the computer opponent and the tests run on this alone)
@@ -1082,14 +1357,66 @@
     return F;
   }
   const dist = (ax, ay, bx, by) => Math.abs(ax - bx) + Math.abs(ay - by);
+  /* the plain distance test, before terrain: kept for callers that only want the base range */
   function inRange(u, fx, fy, e) { const U = UNITS[u.type], d = dist(fx, fy, e.x, e.y); return d >= U.rmin && d <= U.rmax; }
-  function targetsFrom(B, u, fx, fy) { const out = []; for (const e of B.units) if (e.team !== u.team && inRange(u, fx, fy, e)) out.push(e); return out; }
-  function dmgPct(a, aHp, d, dHp, dTile, luck) { return DMG[a.type][d.type] * (aHp / 100) * (1 - dTile.T.cover * 0.1 * (dHp / 100)) * luck; }
-  const canCounter = (d, a, ax, ay) => !UNITS[d.type].indirect && !UNITS[a.type].indirect && dist(ax, ay, d.x, d.y) === 1;
+  const coverOf = (T, type) => { const mt = UNITS[type].mt; return mt === 'air' ? 0 : mt === 'foot' ? T.cover : T.coverV; };
+  /* how far a unit reaches when it fires from (fx, fy): high ground adds a tile to a ranged shot, a hollow takes one away */
+  function rmaxAt(B, u, fx, fy) {
+    const U = UNITS[u.type], T = B.tiles[fy * B.w + fx].T;
+    if (U.rmax < 2 || U.mt === 'air') return U.rmax;
+    return T.high ? U.rmax + 1 : T.low ? Math.max(U.rmin, U.rmax - 1) : U.rmax;
+  }
+  /* is the straight line between two tile centres free of anything that stops direct fire? Tiles the line only
+     grazes at a corner do not count. From high ground only other high ground is in the way. */
+  function lineClear(B, ax, ay, bx, by, fromHigh) {
+    const d = dist(ax, ay, bx, by), steps = d * 8;
+    for (let i = 1; i < steps; i++) {
+      const px = ax + (bx - ax) * i / steps, py = ay + (by - ay) * i / steps, tx = Math.round(px), ty = Math.round(py);
+      if (Math.abs(px - tx) > 0.47 || Math.abs(py - ty) > 0.47) continue;
+      if ((tx === ax && ty === ay) || (tx === bx && ty === by)) continue;
+      const T = B.tiles[ty * B.w + tx].T;
+      if (T.blocks && (!fromHigh || T.high)) return false;
+    }
+    return true;
+  }
+  /* can u, firing from (fx, fy), attack e (taken to stand at (ex, ey), by default where it is)? The whole of the
+     targeting rules: damage table, range with height, concealment, hollows and line of fire. */
+  function canHit(B, u, fx, fy, e, ex, ey) {
+    if (ex === undefined) { ex = e.x; ey = e.y; }
+    const U = UNITS[u.type], E = UNITS[e.type];
+    if (!DMG[u.type][e.type]) return false;
+    const d = dist(fx, fy, ex, ey);
+    if (d < U.rmin || d > rmaxAt(B, u, fx, fy)) return false;
+    if (d <= 1 || U.indirect || U.mt === 'air' || E.mt === 'air') return true;
+    const ft = B.tiles[fy * B.w + fx].T, et = B.tiles[ey * B.w + ex].T;
+    if (et.hide && E.mt === 'foot') return false;
+    if (et.low && !ft.high) return false;
+    return lineClear(B, fx, fy, ex, ey, !!ft.high);
+  }
+  /* why a unit in base range cannot be hit, for the table to tell the player: '' when it can */
+  function whyNot(B, u, fx, fy, e) {
+    if (canHit(B, u, fx, fy, e)) return '';
+    const U = UNITS[u.type], E = UNITS[e.type], d = dist(fx, fy, e.x, e.y);
+    if (!DMG[u.type][e.type]) return 'Cannot attack ' + PLURAL[e.type].toLowerCase();
+    if (d < U.rmin || d > rmaxAt(B, u, fx, fy)) return 'Out of range';
+    const ft = B.tiles[fy * B.w + fx].T, et = B.tiles[e.y * B.w + e.x].T;
+    if (et.hide && E.mt === 'foot') return 'Hidden in ' + et.name.toLowerCase();
+    if (et.low && !ft.high) return 'Sheltered in a hollow';
+    return 'No clear line of fire';
+  }
+  function targetsFrom(B, u, fx, fy) { const out = []; for (const e of B.units) if (e.team !== u.team && canHit(B, u, fx, fy, e)) out.push(e); return out; }
+  /* aTile is where the attacker fires from (leave it out for a rough estimate without the height bonus) */
+  function dmgPct(a, aHp, d, dHp, dTile, luck, aTile) {
+    const up = aTile && aTile.T.high && !dTile.T.high && UNITS[a.type].mt !== 'air' && UNITS[d.type].mt !== 'air' ? RULES.highHit : 1;
+    return DMG[a.type][d.type] * up * (aHp / 100) * (1 - coverOf(dTile.T, d.type) * 0.1 * (dHp / 100)) * luck;
+  }
+  /* the defender answers if neither side fires indirectly and it could itself attack the attacker where that stands */
+  const canCounter = (B, d, a, ax, ay) => !UNITS[d.type].indirect && !UNITS[a.type].indirect && canHit(B, d, d.x, d.y, a, ax, ay);
   function forecast(B, a, ax, ay, d, luck) {
-    const L = luck || 1.02, deal = Math.min(d.hp, Math.round(dmgPct(a, a.hp, d, d.hp, B.tiles[d.y * B.w + d.x], L)));
+    const at = B.tiles[ay * B.w + ax], dt = B.tiles[d.y * B.w + d.x];
+    const L = luck || 1.02, deal = Math.min(d.hp, Math.round(dmgPct(a, a.hp, d, d.hp, dt, L, at)));
     let take = 0; const left = d.hp - deal;
-    if (left > 0 && canCounter(d, a, ax, ay)) take = Math.min(a.hp, Math.round(dmgPct(d, left, a, a.hp, B.tiles[ay * B.w + ax], luck ? lerp(RULES.luckLo, RULES.luckHi, Math.random()) : 1.02)));
+    if (left > 0 && canCounter(B, d, a, ax, ay)) take = Math.min(a.hp, Math.round(dmgPct(d, left, a, a.hp, at, luck ? lerp(RULES.luckLo, RULES.luckHi, Math.random()) : 1.02, dt)));
     return { deal, take };
   }
   function moveUnit(B, u, x, y) { B.occ[u.y * B.w + u.x] = null; u.x = x; u.y = y; B.occ[y * B.w + x] = u; }
@@ -1098,7 +1425,7 @@
   function doAttack(B, a, d) {
     const f = forecast(B, a, a.x, a.y, d, lerp(RULES.luckLo, RULES.luckHi, Math.random()));
     d.hp -= f.deal; a.hp -= f.take;
-    const r = { a, d, deal: f.deal, take: f.take, countered: d.hp > 0 && canCounter(d, a, a.x, a.y), dDead: d.hp <= 0, aDead: a.hp <= 0 };
+    const r = { a, d, deal: f.deal, take: f.take, countered: d.hp > 0 && canCounter(B, d, a, a.x, a.y), dDead: d.hp <= 0, aDead: a.hp <= 0 };
     if (r.dDead) { removeUnit(B, d); B.stats[d.team].lost++; B.stats[a.team].kills++; }
     if (r.aDead) { removeUnit(B, a); B.stats[a.team].lost++; B.stats[d.team].kills++; }
     a.ready = false;
@@ -1119,30 +1446,42 @@
     B.funds[team] -= UNITS[type].cost; B.stats[team].built++;
     return addUnit(B, team, type, t.x, t.y, 100, false);
   }
-  /* what the unit standing where it is could start raising: [] when it cannot build here at all */
-  function canConstruct(B, u) {
+  const ownedNextTo = (B, t, team) => DIRS.some(d => { const x = t.x + d[0], y = t.y + d[1]; if (x < 0 || y < 0 || x >= B.w || y >= B.h) return false; const q = B.tiles[y * B.w + x]; return q.T.building && q.owner === team; });
+  /* everything in STRUCT_ORDER for the unit standing where it is: [{ kind, cost, ok, why }]. [] when it cannot build here at all. */
+  function constructOptions(B, u) {
     const t = B.tiles[u.y * B.w + u.x];
-    if (!RULES.construct || !UNITS[u.type].capture || t.t !== 'plain' || t.site) return [];
-    return STRUCT_ORDER.filter(k => STRUCTS[k].cost <= B.funds[u.team]);
+    if (!RULES.construct || !UNITS[u.type].build || (t.t !== 'plain' && t.t !== 'grass') || t.site) return [];
+    const near = ownedNextTo(B, t, u.team);
+    return STRUCT_ORDER.map(kind => { const S2 = STRUCTS[kind], why = S2.near && !near ? 'Must stand next to one of your buildings' : S2.cost > B.funds[u.team] ? 'Not enough credits' : ''; return { kind, cost: S2.cost, ok: !why, why }; });
   }
+  const canConstruct = (B, u) => constructOptions(B, u).filter(o => o.ok).map(o => o.kind);
   function doConstruct(B, u, kind) {
     const t = B.tiles[u.y * B.w + u.x];
     B.funds[u.team] -= STRUCTS[kind].cost; t.site = { kind, team: u.team, by: u.id }; u.ready = false;
     const st = B.stats[u.team]; st.raised++; if (kind === 'tower') st.towers++; else if (kind === 'depot') st.depots++;
     return { u, t, kind };
   }
-  /* a finished site becomes the real thing; returns { t, kind, unit } for the table to show */
+  /* a finished site becomes the real thing; returns { t, kind, unit, moved } for the table to show, or null when a
+     gun tower has to wait because its builders have nowhere to step out to */
   function raise(B, t) {
-    const s = t.site, u = B.occ[t.n]; t.site = null;
+    const s = t.site, u = B.occ[t.n];
     if (s.kind === 'tower') {
-      const hp = u.hp; removeUnit(B, u);
+      let to = null;
+      for (const d of DIRS) { const x = t.x + d[0], y = t.y + d[1]; if (x < 0 || y < 0 || x >= B.w || y >= B.h) continue; const q = B.tiles[y * B.w + x]; if (q.T.cost.foot && !B.occ[q.n]) { to = q; break; } }
+      if (!to) return null;
+      t.site = null;
+      const from = t.n; moveUnit(B, u, to.x, to.y); u.vx = to.x; u.vy = to.y;
       const tw = addUnit(B, s.team, 'tower', t.x, t.y, 100, true); tw.shp = tw.hp;
-      return { t, kind: s.kind, unit: tw, was: u, hp };
+      return { t, kind: s.kind, unit: tw, moved: { u, from, to: to.n } };
     }
+    t.site = null;
     t.t = s.kind; t.T = TERRAIN[s.kind]; B.fields = {};
     if (t.T.building) { t.owner = s.team; t.cap = RULES.capture; t.by = 0; }
     return { t, kind: s.kind, unit: u };
   }
+  /* engineers mend a friendly unit on a tile next to where they stand (fx, fy) */
+  function repairTargets(B, u, fx, fy) { const out = []; if (!UNITS[u.type].repair) return out; for (const e of B.units) if (e.team === u.team && e !== u && e.hp < 100 && dist(fx, fy, e.x, e.y) === 1) out.push(e); return out; }
+  function doRepair(B, u, d) { const before = d.hp; d.hp = Math.min(100, (strength(d.hp) + RULES.repair) * 10); u.ready = false; return { u, d, healed: strength(d.hp) - strength(before) }; }
   function countUnits(B, team) { let n = 0; for (const u of B.units) if (u.team === team && !UNITS[u.type].fixed) n++; return n; }
   function countBuildings(B, team) { let n = 0; for (const t of B.tiles) if (t.T.building && t.owner === team) n++; return n; }
   function income(B, team) { let n = 0; for (const t of B.tiles) if (t.T.building && t.owner === team) n += t.T.income; return n; }
@@ -1166,11 +1505,11 @@
     if (B.opening) { B.opening = false; inc = Math.floor(inc * RULES.openingPay / 100) * 100; half = true; }
     B.funds[team] += inc;
     const raised = [];
-    for (const t of B.tiles) if (t.site && t.site.team === team) { const u = B.occ[t.n]; if (u && u.id === t.site.by) raised.push(raise(B, t)); else t.site = null; }
+    for (const t of B.tiles) if (t.site && t.site.team === team) { const u = B.occ[t.n]; if (u && u.id === t.site.by) { const r = raise(B, t); if (r) raised.push(r); } else t.site = null; }
     for (const u of B.units) if (u.team === team) {
       u.ready = true;
       const t = B.tiles[u.y * B.w + u.x];
-      if (t.T.repair && t.owner === team && u.hp < 100) { u.hp = Math.min(100, (strength(u.hp) + t.T.repair) * 10); healed.push(u); }
+      if (t.T.repair && t.owner === team && u.hp < 100 && (UNITS[u.type].mt === 'air') === !!t.T.repairAir) { u.hp = Math.min(100, (strength(u.hp) + t.T.repair) * 10); healed.push(u); }
     }
     return { team, inc, healed, half, raised };
   }
@@ -1178,112 +1517,139 @@
   /* ====================================================================================================
      THE COMPUTER OPPONENT: one unit at a time, every reachable tile, pick the best expected value
      ==================================================================================================== */
-  const AI_SPARE = { depot: 700, tower: 200, redoubt: 400, depotDay: 4 };      // what the computer keeps back when it raises a structure
-  const AI_ORDER = { tower: 0, gun: 1, tank: 2, scout: 3, heavy: 4, rifle: 5 };
-  function threats(B, team) {      // for every tile, which enemy units could hit something standing there next turn
+  /* what the computer keeps back when its engineers raise something, and the earliest day for the slow investments */
+  const AI_SPARE = { depot: 700, tower: 200, redoubt: 400, barracks: 500, factory: 600, airfield: 400, depotDay: 4, airDay: 5 };
+  const AI_ORDER = { tower: 0, gun: 1, fighter: 2, gunship: 3, flak: 4, tank: 5, scout: 6, heavy: 7, rifle: 8, engineer: 9 };
+  const AI_PUSH = { goal: 1, block: 18, take: 25 };      // how much the computer cares about shutting down enemy production
+  const AI_PROD = { airfield: 0, factory: 1, barracks: 2 };
+  function threats(B, team) {      // for every tile, which enemy units could hit something standing there next turn (line of fire ignored: better safe)
     const N = B.w * B.h, T = new Array(N), stamp = new Int32Array(N);
     for (let i = 0; i < N; i++) T[i] = [];
     let s = 0;
+    const mark = (e, cx, cy, lo, hi) => {
+      for (let dy = -hi; dy <= hi; dy++) for (let dx = -hi; dx <= hi; dx++) {
+        const d = Math.abs(dx) + Math.abs(dy), x = cx + dx, y = cy + dy;
+        if (d < lo || d > hi || x < 0 || y < 0 || x >= B.w || y >= B.h) continue;
+        const m = y * B.w + x; if (stamp[m] !== s) { stamp[m] = s; T[m].push(e); }
+      }
+    };
     for (const e of B.units) {
       if (e.team === team) continue;
       s++;
       const U = UNITS[e.type];
-      if (U.indirect) {
-        for (let dy = -U.rmax; dy <= U.rmax; dy++) for (let dx = -U.rmax; dx <= U.rmax; dx++) {
-          const d = Math.abs(dx) + Math.abs(dy), x = e.x + dx, y = e.y + dy;
-          if (d < U.rmin || d > U.rmax || x < 0 || y < 0 || x >= B.w || y >= B.h) continue;
-          T[y * B.w + x].push(e);
-        }
-        continue;
-      }
+      if (U.indirect) { mark(e, e.x, e.y, U.rmin, rmaxAt(B, e, e.x, e.y)); continue; }
       const R = reach(B, e);
       for (let n = 0; n < N; n++) {
         if (R.cost[n] < 0 || !canStop(B, e, n)) continue;
         const x = n % B.w, y = (n / B.w) | 0;
-        for (const d of DIRS) { const ax = x + d[0], ay = y + d[1]; if (ax < 0 || ay < 0 || ax >= B.w || ay >= B.h) continue; const m = ay * B.w + ax; if (stamp[m] !== s) { stamp[m] = s; T[m].push(e); } }
+        mark(e, x, y, 1, rmaxAt(B, e, x, y));
       }
     }
     return T;
   }
   function aiUnit(B, u, T) {
-    const U = UNITS[u.type], R = reach(B, u), N = B.w * B.h, start = u.y * B.w + u.x, worth = 0.2 + U.cost / 1000;
-    // objectives: capturers want buildings, everything else wants the enemy and its headquarters
+    const U = UNITS[u.type], R = reach(B, u), N = B.w * B.h, start = u.y * B.w + u.x, worth = 0.2 + U.cost / 1000, team = u.team;
+    const funds = B.funds[team], myHq = B.hq[team], made = B.stats[team];
+    // objectives: capturers want buildings, engineers stay among their own buildings and damaged friends,
+    // fighters hunt aircraft (or wait at home), everything else wants the enemy and its headquarters
     const goals = [];
-    if (U.capture) { for (const t of B.tiles) if (t.T.building && t.owner !== u.team && (!B.occ[t.n] || B.occ[t.n] === u || B.occ[t.n].team !== u.team)) goals.push([t.n, t.T.hq ? 3 : t.owner < 0 ? 0 : 1]); }
-    else { for (const e of B.units) if (e.team !== u.team) goals.push([e.y * B.w + e.x, 0]); goals.push([B.hq[1 - u.team].n, 2]); }
+    if (U.capture) { for (const t of B.tiles) if (t.T.building && t.owner !== team && (!B.occ[t.n] || B.occ[t.n] === u || B.occ[t.n].team !== team)) goals.push([t.n, t.T.hq ? 3 : t.owner < 0 ? 0 : 1]); }
+    else if (U.build) { for (const t of B.tiles) if (t.T.building && t.owner === team) goals.push([t.n, 1]); for (const f of B.units) if (f.team === team && f !== u && f.hp <= 70) goals.push([f.y * B.w + f.x, 1]); }
+    else {
+      for (const e of B.units) if (e.team !== team && DMG[u.type][e.type] >= (u.type === 'fighter' ? 50 : 1)) goals.push([e.y * B.w + e.x, 0]);
+      if (u.type === 'fighter') { if (!goals.length) goals.push([myHq.n, 0]); }
+      else { goals.push([B.hq[1 - team].n, 2]); for (const t of B.tiles) if (t.T.builds && t.owner === 1 - team && !B.occ[t.n]) goals.push([t.n, AI_PUSH.goal]); }     // and its production: a unit parked there stops it
+    }
     const fields = goals.map(g => field(B, U.mt, g[0]));
     let best = null, bv = -1e9;
     const consider = (v, n, act, e, kind) => { v += Math.random() * 1.5; if (v > bv) { bv = v; best = { u, n, act, e, kind }; } };
-    // raising structures: how many this army already has, and what it can spare
-    let nDepot = 0, nTower = 0, nRed = 0, foeNear = 0; const funds = B.funds[u.team], myHq = B.hq[u.team], made = B.stats[u.team];
-    if (RULES.construct && U.capture) { for (const t of B.tiles) { if (t.site && t.site.team === u.team) { if (t.site.kind === 'depot') nDepot++; else if (t.site.kind === 'tower') nTower++; else nRed++; } if (t.t === 'depot' && t.owner === u.team) nDepot++; if (t.t === 'redoubt') nRed++; } for (const q of B.units) { if (q.team === u.team && q.type === 'tower') nTower++; if (q.team !== u.team && dist(q.x, q.y, myHq.x, myHq.y) <= 8) foeNear++; } }
+    // engineers: what this army already has, and how close the enemy is to home
+    const own = { depot: 0, tower: 0, redoubt: 0, barracks: 0, factory: 0, airfield: 0 }; let foeNear = 0;
+    if (RULES.construct && U.build) {
+      for (const t of B.tiles) { if (t.site && t.site.team === team) own[t.site.kind]++; if (t.T.building && t.owner === team && own[t.t] !== undefined) own[t.t]++; if (t.t === 'redoubt') own.redoubt++; }
+      for (const q of B.units) { if (q.team === team && q.type === 'tower') own.tower++; if (q.team !== team && dist(q.x, q.y, myHq.x, myHq.y) <= 8) foeNear++; }
+    }
     for (let n = 0; n < N; n++) {
       if (R.cost[n] < 0 || !canStop(B, u, n)) continue;
       const t = B.tiles[n], x = t.x, y = t.y;
       let th = 0; for (const e of T[n]) th += dmgPct(e, e.hp, u, u.hp, t, 1) * worth;
       let dmin = 99; for (let i = 0; i < goals.length; i++) { const f = fields[i][n]; if (f >= 0 && f + goals[i][1] < dmin) dmin = f + goals[i][1]; }
-      let pv = -dmin * (U.capture ? 5 : 3) - th * 0.45 + t.T.cover * (T[n].length ? 2.5 : 0.4);
+      let pv = -dmin * (U.capture ? 5 : 3) - th * (U.build ? 0.9 : 0.45) + coverOf(t.T, u.type) * (T[n].length ? 2.5 : 0.4);
+      if (U.rmax > 1 && U.mt !== 'air') pv += t.T.high ? 4 : t.T.low ? -3 : 0;                 // ranged units like a height
       if (U.indirect) {
-        let seen = 0; for (const e of B.units) if (e.team !== u.team && inRange(u, x, y, e)) seen++;
-        pv = -dmin * 1.2 - th * 0.9 + (seen ? 10 + seen * 2 : 0);
+        let seen = 0; for (const e of B.units) if (e.team !== team && canHit(B, u, x, y, e)) seen++;
+        pv = -dmin * 1.2 - th * 0.9 + (seen ? 10 + seen * 2 : 0) + (t.T.high ? 4 : 0);
       }
-      if (t.T.builds && t.owner === u.team) pv -= 30;                        // keep the factory door clear
+      if (t.T.builds && t.owner === team) pv -= 30;                          // keep the doors clear
+      if (t.T.builds && t.owner === 1 - team && !U.capture && !U.build && U.mt !== 'air') pv += AI_PUSH.block;       // blockade
       if (t.by === u.id && n === start) pv += 20;
       if (t.site && t.site.by === u.id && n === start) pv += 70;             // stay and finish what was started
       consider(pv, n, 'wait');
-      if (RULES.construct && U.capture && t.t === 'plain' && !t.site && B.day >= 3) {
-        const near = dist(t.x, t.y, myHq.x, myHq.y);
-        if (nDepot < 2 && made.depots < 2 && funds >= STRUCTS.depot.cost + AI_SPARE.depot && B.day >= AI_SPARE.depotDay && !T[n].length && near <= 7) consider(pv * 0.25 + 34, n, 'construct', null, 'depot');
-        if (nTower < 1 && made.towers < 2 && foeNear >= 2 && funds >= STRUCTS.tower.cost + AI_SPARE.tower && T[n].length <= 1 && near >= 2 && near <= 5 && u.type === 'rifle') consider(pv * 0.25 + 26 + T[n].length * 8, n, 'construct', null, 'tower');
-        if (nRed < 2 && made.raised < 5 && funds >= STRUCTS.redoubt.cost + AI_SPARE.redoubt && T[n].length >= 2 && near <= 5) consider(pv * 0.25 + 18, n, 'construct', null, 'redoubt');
+      if (RULES.construct && U.build && (t.t === 'plain' || t.t === 'grass') && !t.site && B.day >= 2) {
+        const near = dist(x, y, myHq.x, myHq.y), safe = !T[n].length, adj = ownedNextTo(B, t, team), can = k => funds >= STRUCTS[k].cost + AI_SPARE[k];
+        if (adj && safe && !own.airfield && B.day >= AI_SPARE.airDay && can('airfield')) consider(pv * 0.25 + 40, n, 'construct', null, 'airfield');
+        if (adj && safe && own.factory < 2 && can('factory')) consider(pv * 0.25 + 34, n, 'construct', null, 'factory');
+        if (adj && safe && own.barracks < 2 && can('barracks')) consider(pv * 0.25 + 30, n, 'construct', null, 'barracks');
+        if (own.depot < 2 && made.depots < 2 && B.day >= AI_SPARE.depotDay && safe && near <= 7 && can('depot')) consider(pv * 0.25 + 28, n, 'construct', null, 'depot');
+        if (own.tower < 1 && made.towers < 2 && foeNear >= 2 && T[n].length <= 1 && near >= 2 && near <= 5 && can('tower')) consider(pv * 0.25 + 26 + T[n].length * 8 + (t.T.high ? 6 : 0), n, 'construct', null, 'tower');
+        if (own.redoubt < 2 && made.raised < 6 && T[n].length >= 2 && near <= 5 && can('redoubt')) consider(pv * 0.25 + 18, n, 'construct', null, 'redoubt');
       }
-      if (U.capture && t.T.building && t.owner !== u.team) {
-        let v = 70 + (t.T.hq ? 160 : 0) + (t.owner >= 0 ? 15 : 0);
+      if (U.repair) for (const f of repairTargets(B, u, x, y)) consider(pv * 0.25 + 8 + (10 - strength(f.hp)) * 2.5 * Math.min(2, UNITS[f.type].cost / 400), n, 'repair', f);
+      if (U.capture && t.T.building && t.owner !== team) {
+        let v = 70 + (t.T.hq ? 160 : 0) + (t.owner >= 0 ? 15 : 0) + (t.T.builds ? AI_PUSH.take : 0);
         if (t.by === u.id) v += 40 + (RULES.capture - t.cap) * 2;
         if (strength(u.hp) >= (t.by === u.id ? t.cap : RULES.capture)) v += 50;
         consider(pv * 0.25 + v - th * 0.2, n, 'capture');
       }
       if (!U.indirect || n === start) for (const e of B.units) {
-        if (e.team === u.team || !inRange(u, x, y, e)) continue;
+        if (e.team === team || !canHit(B, u, x, y, e)) continue;
         const f = forecast(B, u, x, y, e), E = UNITS[e.type], et = B.tiles[e.y * B.w + e.x];
         let v = f.deal * 0.25 + (f.deal * E.cost - f.take * U.cost * 0.85) / 1000 - f.take * 0.15;
         if (f.deal >= e.hp) v += 22 + E.cost / 40;
         if (et.by === e.id) v += 30 + (et.T.hq ? 140 : 0);                   // it is taking one of our buildings
+        if (et.site && et.site.by === e.id) v += 12;                         // it is building something
         if (v > 2 || et.by === e.id) consider(pv * 0.3 + v, n, 'attack', e);
       }
     }
     return best || { u, n: start, act: 'wait' };
   }
-  function aiBuild(B, team) {
-    let fac = null;
-    for (const t of B.tiles) if (t.T.builds && t.owner === team && !B.occ[t.n]) { fac = t; break; }
-    if (!fac) return null;
-    const have = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0, tower: 0 }, foe = { rifle: 0, heavy: 0, scout: 0, tank: 0, gun: 0, tower: 0 };
-    let total = 0, foeTotal = 0;
-    for (const u of B.units) { if (u.team === team) { have[u.type]++; total++; } else { foe[u.type]++; foeTotal++; } }
+  /* what the production building fac should turn out now, or null */
+  function aiBuild(B, team, fac) {
+    const list = fac.T.builds, have = {}, foe = {};
+    for (const k of TYPES) { have[k] = 0; foe[k] = 0; }
+    let total = 0, foeTotal = 0, foeAir = 0;
+    for (const u of B.units) { if (u.team === team) { have[u.type]++; if (!UNITS[u.type].fixed) total++; } else { foe[u.type]++; foeTotal++; if (UNITS[u.type].mt === 'air') foeAir++; } }
     const funds = B.funds[team], inc = income(B, team);
     let open = 0; for (const t of B.tiles) if (t.T.building && t.owner !== team) open++;
-    if (total >= 14) return null;
-    if (have.rifle + have.heavy < (open > 3 ? 3 : 2) && funds >= UNITS.rifle.cost) return { fac, type: 'rifle' };
-    const mix = { rifle: 0.24, heavy: 0.14, scout: 0.14, tank: 0.3, gun: 0.18 };
+    if (total >= 16) return null;
+    const can = k => list.includes(k) && UNITS[k].cost <= funds;
+    if (can('rifle') && have.rifle + have.heavy < (open > 3 ? 3 : 2)) return { fac, type: 'rifle' };
+    if (can('engineer') && RULES.construct && !have.engineer && B.day >= 2 && total >= 4) return { fac, type: 'engineer' };
+    const mix = { rifle: 0.2, heavy: 0.12, engineer: 0, scout: 0.12, tank: 0.24, gun: 0.14, flak: 0.02, gunship: 0.16, fighter: 0 };
     // lean towards what hard counters the enemy's army, and away from what it hard counters
-    if (foeTotal) for (const k of ORDER) { let e = 0; for (const f of TYPES) e += foe[f] * ((COUNTERS[k].beats.includes(f) ? 1 : 0) - (COUNTERS[k].fears.includes(f) ? 0.6 : 0)); mix[k] = Math.max(0.03, mix[k] + 0.22 * e / foeTotal); }
+    if (foeTotal) for (const k of ORDER) { if (k === 'engineer') continue; let e = 0; for (const f of TYPES) e += foe[f] * ((COUNTERS[k].beats.includes(f) ? 1 : 0) - (COUNTERS[k].fears.includes(f) ? 0.6 : 0)); mix[k] = Math.max(0.02, mix[k] + 0.22 * e / foeTotal); }
+    // aircraft need answering in kind: flak tracks first, fighters once there are several gunships about
+    if (!foeAir) { mix.flak = 0.02; mix.fighter = 0; } else { mix.flak += 0.7 * foeAir / foeTotal; mix.fighter += 0.5 * foe.gunship / foeTotal; }
     let pick = null, pv = -1e9, top = null, tv = -1e9;
-    for (const k of ORDER) {
+    for (const k of list) {
+      if (mix[k] <= 0) continue;
       const v = mix[k] * (total + 1) - have[k] + Math.random() * 0.3;
       if (v > tv) { tv = v; top = k; }
       if (UNITS[k].cost <= funds && v > pv) { pv = v; pick = k; }
     }
-    if (top !== pick && total >= 4 && funds + inc >= UNITS[top].cost && UNITS[top].cost > funds) return null;     // save for what is really wanted
+    if (pick && pv < -0.6) pick = null;                                      // already has plenty of everything this building makes
+    if (top !== pick && top && total >= 4 && funds + inc >= UNITS[top].cost && UNITS[top].cost > funds) return null;     // save for what is really wanted
     return pick ? { fac, type: pick } : null;
   }
-  /* the next thing the army whose turn it is should do: { u, n, act, e } | { build } | { end } */
+  /* the next thing the army whose turn it is should do: { u, n, act, e, kind } | { build } | { end } */
   function aiNext(B, state) {
     const team = B.turn;
     let pick = null;
     for (const u of B.units) if (u.team === team && u.ready && (!pick || AI_ORDER[u.type] < AI_ORDER[pick.type])) pick = u;
     if (pick) return aiUnit(B, pick, threats(B, team));
-    if (!state.built) { state.built = true; const b = aiBuild(B, team); if (b) return { build: b }; }
+    const tried = state.tried || (state.tried = {});
+    const prod = B.tiles.filter(t => t.T.builds && t.owner === team && !B.occ[t.n] && !tried[t.n]).sort((a, b) => AI_PROD[a.t] - AI_PROD[b.t]);
+    for (const t of prod) { tried[t.n] = 1; const b = aiBuild(B, team, t); if (b) return { build: b }; }
     return { end: true };
   }
   /* apply a decision straight to the rules, no animation: used by the tests and to finish a turn that overran */
@@ -1294,6 +1660,7 @@
     if (a.act === 'attack' && a.e && !a.e.dead) return doAttack(B, u, a.e);
     if (a.act === 'capture') return doCapture(B, u);
     if (a.act === 'construct') return doConstruct(B, u, a.kind);
+    if (a.act === 'repair' && a.e && !a.e.dead) return doRepair(B, u, a.e);
     u.ready = false;
   }
   /* play a whole battle computer against computer in one go; returns how it ended */
@@ -1328,13 +1695,17 @@
       ROAD: R(['#8a7452', '#a48b64', '#b39970', '#c2aa80']), RUT: hx32('#927b58'),
       PAD: R(['#6c665b', '#847d6f', '#9b9383', '#a9a190']), YARD: R(['#665540', '#77634a', '#867153', '#94805f']),
       PLANK: R(['#4f3927', '#74553a', '#86643f', '#a07c52']),
+      TG: R(['#66783a', '#768640', '#879245', '#989d4b']), STRAW: R(['#5a6c34', '#b0a850', '#c9b45a']),
+      HILL: R(['#566e36', '#627a3a', '#6f853e', '#7d8f42']),
+      SKY: R(['#4f7fa6', '#6a9bbd', '#8cb7cf', '#b3d2dc']), CLOUD: R(['#e6eef0', '#f7fbfb', '#a9c3cf']),
+      TAR: R(['#3f3f44', '#4b4b50', '#57575b', '#646467']), LINE: hx32('#d9d2ba'), LINEY: hx32('#d2b048'),
       FLOWER: R(['#e9dfa0', '#e6c8c0', '#d9d9e2'])
     };
     return GC;
   }
   /* the shared pieces of ground: each takes the art pixel (px, py), its place in the world (wx, wy) and a dither value */
   function grassPx(kind, px, py, wx, wy, bay) {
-    const C = GC, P3 = kind === 1 ? C.WD : kind === 2 ? C.RG : C.GR;
+    const C = GC, P3 = kind === 1 ? C.WD : kind === 2 ? C.RG : kind === 3 ? C.TG : kind === 4 ? C.HILL : C.GR;
     const nz = vnoise(wx * 0.025, wy * 0.025) * 0.62 + vnoise(wx * 0.085 + 9, wy * 0.085) * 0.38 + bay * 0.14;
     const idx = clamp(Math.floor(nz * 4.6 - 0.3), 0, 3);
     let c = P3[idx];
@@ -1343,6 +1714,7 @@
       const dx = px - (gx * 7 + 1 + Math.floor(hash2(gx, gy * 3) * 4)), dy = py - (gy * 6 + 2 + Math.floor(hash2(gx * 7, gy) * 3));
       if (kind === 2) { if (hh < 0.34) { if (dy === 0 && (dx === 0 || dx === 1)) c = C.STONE[hh < 0.1 ? 2 : 0]; else if (dy === 1 && (dx === 0 || dx === 1)) c = C.STONE[1]; } else if ((dx === 0 && dy === 0) || (dx === 1 && dy === -1)) c = C.RG[Math.max(0, idx - 1)]; }
       else if (kind === 1) { if (hh < 0.2) { if (dx === 0 && dy === 0) c = C.LEAF[hh < 0.07 ? 1 : 0]; else if (dx === 1 && dy === 0 && hh < 0.12) c = C.LEAF[2]; } else if ((dx === 0 && dy === 0) || (dx === 1 && dy === -1) || (dx === 2 && dy === 0)) c = hh < 0.42 ? C.GRT[0] : C.WD[Math.min(3, idx + 1)]; }
+      else if (kind === 3) { if ((dx === 0 && (dy === 0 || dy === -1)) || (dx === 2 && (dy === 0 || dy === 1)) || (dx === 1 && dy === -2 && hh < 0.4)) c = hh < 0.2 ? C.STRAW[0] : hh < 0.44 ? C.STRAW[1] : C.STRAW[2]; else if (dx === 1 && dy === 0) c = C.STRAW[0]; }
       else if (hh < 0.035) { if (dx === 1 && dy === 0) c = C.FLOWER[Math.floor(hh * 85) % 3]; else if (dx === 1 && dy === 1) c = C.GRT[0]; }
       else if ((dx === 0 && dy === 0) || (dx === 1 && dy === -1) || (dx === 2 && dy === 0)) c = hh < 0.3 ? C.GRT[0] : hh < 0.52 ? C.GRT[1] : C.GRT[2];
       else if (dx === 1 && dy === 0 && hh < 0.3) c = C.GR[0];
@@ -1355,6 +1727,18 @@
     if (Math.abs(rd - 4.4) < 1 && vnoise(wx * 0.22, wy * 0.22) > 0.34) return C.RUT;
     if (rd < 1.3 && h1 < 0.4) return C.ROAD[3];
     return h1 < 0.07 ? C.ROAD[1] : h1 > 0.985 ? C.ROAD[3] : h1 > 0.975 ? C.ROAD[0] : C.ROAD[2];
+  }
+  /* an airfield's tile: tarmac, a runway across the front with a broken centre line, a painted ring at the back */
+  function stripPx(lx, ly, px, py) {
+    const C = GC, k = hash2(px * 3 + 1, py * 7), e = Math.max(Math.abs(lx), Math.abs(ly));
+    if (e > 21.4) return C.TAR[0];
+    if (ly > -1 && ly < 21) {
+      if (Math.abs(ly - 10) < 0.8 && Math.floor((lx + 26) / 5) % 2 === 0) return C.LINE;
+      if ((ly < 0.4 || ly > 19.6) && Math.abs(lx) < 21) return C.LINEY;
+      if (Math.abs(lx) > 17.5 && Math.abs(lx) < 19.5 && Math.floor(ly / 2.6) % 2 === 0 && ly > 2 && ly < 18) return C.LINE;
+      return k < 0.1 ? C.TAR[0] : k > 0.93 ? C.TAR[2] : C.TAR[1];
+    }
+    return k < 0.12 ? C.TAR[1] : k > 0.9 ? C.TAR[3] : C.TAR[2];
   }
   function padPx(e, px, py, yard) {
     const C = GC, P3 = yard ? C.YARD : C.PAD, row = Math.floor(py / 5), col = Math.floor((px + (row & 1) * 4) / 8), k = hash2(col * 3 + 1, row * 7);
@@ -1381,6 +1765,18 @@
     if (q < 10.4) return C.BANK;
     return 0;
   }
+  /* a hollow: a bowl sunk into the ground. The floor sits lower, so more of the far wall shows than of the near one;
+     the wall on the light's side lies in shadow and the wall facing the light is bright */
+  function hollowPx(c, lx, ly, bay) {
+    const q = Math.hypot(lx, ly) / 23.5 + bay * 0.05;
+    if (q > 1.1) return c;
+    const a = Math.atan2(ly, lx), lit = 0.94 * Math.cos(a) - 0.34 * Math.sin(a), f = Math.hypot(lx, (ly - 5) * 1.12) / 16.5 + bay * 0.08;
+    if (q > 1) return lit < -0.15 ? mul32(c, 1.2) : lit > 0.5 ? mul32(c, 0.8) : mul32(c, 1.06);            // the lip
+    if (f < 1) return mul32(c, f > 0.84 && lit < 0 ? 0.56 : 0.72);                              // the floor, darker under the shaded wall
+    const k = hash2(Math.round(lx * 7 + 191), Math.round(ly * 13 + 77)), Y = GC.YARD;            // the wall: bare earth with tufts hanging on
+    if (k < 0.22) return mul32(c, lit > 0.3 ? 1.05 : lit < -0.25 ? 0.5 : 0.76);
+    return lit > 0.3 + bay * 0.3 ? (k < 0.6 ? Y[3] : Y[2]) : lit < -0.25 + bay * 0.3 ? mul32(Y[0], k < 0.6 ? 0.62 : 0.74) : (k < 0.6 ? Y[1] : Y[0]);
+  }
   const GROUNDS = {};
   function makeGround(B) {
     groundInks();
@@ -1392,7 +1788,7 @@
       K = GROUNDS[B.mi] = { wet: new Uint8Array(n), kind: new Uint8Array(n), dl: new Float32Array(n), dw: new Float32Array(n), base: null };
       for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
         const i = y * gw + x, ux = x + 0.5, uy = (y + 0.5) / SQ, wx = ux + (vnoise(ux * 0.045, uy * 0.045) - 0.5) * 18, wy = uy + (vnoise(ux * 0.045 + 31, uy * 0.045 + 57) - 0.5) * 18, t = tileAt(wx, wy).t;
-        K.wet[i] = t === 'water' || t === 'bridge' ? 1 : 0; K.kind[i] = t === 'woods' ? 1 : t === 'ridge' ? 2 : 0;
+        K.wet[i] = t === 'water' || t === 'bridge' ? 1 : 0; K.kind[i] = t === 'woods' ? 1 : t === 'ridge' ? 2 : t === 'grass' ? 3 : t === 'hill' ? 4 : 0;
         K.dl[i] = K.wet[i] ? 99 : 0; K.dw[i] = K.wet[i] ? 0 : 99;
       }
       chamfer(K.dl, gw, gh); chamfer(K.dw, gw, gh);
@@ -1413,12 +1809,13 @@
         }
         const rw = 9.6 + (vnoise(wx * 0.15, wy * 0.15) - 0.5) * 3.4, e = Math.max(Math.abs(lx), Math.abs(ly));
         let c, sh;
-        if (t.T.building && e < 22.4 && Math.abs(lx) + Math.abs(ly) < 40) c = padPx(e, px, py, t.t === 'depot');
+        if (t.T.building && e < 22.4 && Math.abs(lx) + Math.abs(ly) < 40) c = t.t === 'airfield' ? stripPx(lx, ly, px, py) : padPx(e, px, py, t.t === 'depot' || t.t === 'barracks');
         else if (rd < rw && (!wet[i] || t.t !== 'bridge')) c = roadPx(rd, rw, px, py, wx, wy, bay);
         else if (wet[i]) c = waterPx(dl[i], px, py, bay);
         else if ((sh = shorePx(dw[i], px, py, bay))) c = sh;
         else if (t.t === 'redoubt' && Math.hypot(lx, ly) < 25.5 + bay * 3) c = hash2(px * 3, py * 5) < 0.2 ? C.YARD[0] : hash2(px, py) < 0.3 ? C.YARD[2] : C.YARD[1];      // trodden earth
         else c = grassPx(kind[i], px, py, wx, wy, bay);
+        if (t.t === 'hollow' && !wet[i] && rd >= rw) c = hollowPx(c, lx, ly, bay);
         // faint ticks where four tiles meet, so distances can be counted without a full grid
         if (!wet[i]) { const gx = px % TILE, gy = py % (TILE * SQ), nx = Math.min(gx, TILE - gx), ny = Math.min(gy, TILE * SQ - gy); if ((gx === 0 && ny < 5) || (gy === 0 && nx < 6)) c = mul32(c, 0.8); }
         b[i] = c;
@@ -1450,7 +1847,10 @@
       const wx = ax0 + px + 0.5, wy = ay0 + (py + 0.5) / SQ, bay = (BAYER[(px & 3) + (py & 3) * 4] - 7.5) / 16, X = px + ax0 * 3, Y = py + 400;
       let c;
       if (kind === 'town' || kind === 'factory' || kind === 'hq') c = padPx(0, X, Y, false);
-      else if (kind === 'depot') c = padPx(0, X, Y, true);
+      else if (kind === 'depot' || kind === 'barracks') c = padPx(0, X, Y, true);
+      else if (kind === 'airfield') { const d = Math.abs(wy - mid), k = hash2(X * 3 + 1, Y * 7); c = d < 1.6 && Math.floor(wx / 14) % 2 === 0 ? C.LINE : Math.abs(d - 62) < 1.4 ? C.LINEY : d < 62 ? (k < 0.1 ? C.TAR[0] : k > 0.93 ? C.TAR[2] : C.TAR[1]) : (k < 0.12 ? C.TAR[1] : k > 0.9 ? C.TAR[3] : C.TAR[2]); }
+      else if (kind === 'sky') { const q = py / h + bay * 0.1 + (vnoise(px * 0.02 + ax0, py * 0.05) - 0.5) * 0.16; c = C.SKY[q < 0.3 ? 0 : q < 0.58 ? 1 : q < 0.82 ? 2 : 3]; const cl = vnoise(px * 0.035 + ax0 * 0.01, py * 0.11 + 3) * 0.7 + vnoise(px * 0.09, py * 0.25 + ax0) * 0.3 + bay * 0.06; if (cl > 0.66) c = C.CLOUD[cl > 0.76 ? 1 : 0]; else if (cl > 0.63) c = C.CLOUD[2]; }
+      else if (kind === 'hollow') c = hollowPx(grassPx(0, X, Y, wx, wy, bay), (px - 118) / 150 * 23.5, (py - 100) / 112 * 23.5, bay);      // the whole panel sits in the bowl: floor underfoot, the far wall behind
       else if (kind === 'road') { const rd = Math.abs(wy - mid) * 0.36, rw = 13 + (vnoise(wx * 0.08, wy * 0.08) - 0.5) * 3; c = rd < rw ? roadPx(rd * 0.74, 9.6, X, Y, wx, wy, bay) : grassPx(0, X, Y, wx, wy, bay); }
       else if (kind === 'bridge') {
         const d = Math.abs(wy - mid);
@@ -1459,7 +1859,7 @@
         else c = waterPx(Math.min(20, (d - 66) * 0.5 + 5), X, Y, bay);
       }
       else if (kind === 'redoubt') c = vnoise(wx * 0.06, wy * 0.06) + bay * 0.3 > 0.52 ? (hash2(X * 3, Y * 5) < 0.2 ? C.YARD[0] : hash2(X, Y) < 0.3 ? C.YARD[2] : C.YARD[1]) : grassPx(0, X, Y, wx, wy, bay);
-      else c = grassPx(kind === 'woods' ? 1 : kind === 'ridge' ? 2 : 0, X, Y, wx, wy, bay);
+      else c = grassPx(kind === 'woods' ? 1 : kind === 'ridge' ? 2 : kind === 'grass' ? 3 : kind === 'hill' ? 4 : 0, X, Y, wx, wy, bay);
       b[py * w + px] = c;
     }
     const cv = mk(w, h); cv.getContext('2d').putImageData(img, 0, 0);
@@ -1477,9 +1877,11 @@
         out.push({ m: model('tree' + kind + Math.floor(r() * 3)), x: cx + ox + (r() - 0.5) * 8, y: cy + oy + (r() - 0.5) * 8, a: Math.floor(r() * 8) * TAU / 8, bias: 0, t });
       }
     } else if (t.t === 'ridge') out.push({ m: model('ridge' + Math.floor(r() * 3)), x: cx, y: cy, a: Math.floor(r() * 4) * TAU / 4, bias: -4, t });
+    else if (t.t === 'hill') out.push({ m: model('hill' + Math.floor(r() * 3)), x: cx, y: cy, a: 0, bias: -4, t });
+    else if (t.t === 'grass') { const k = Math.floor(r() * 3); out.push({ m: model('grass' + k + '0'), x: cx, y: cy, a: 0, bias: -30, t }); out.push({ m: model('grass' + k + '1'), x: cx, y: cy, a: 0, bias: 30, t }); }
     else if (t.t === 'bridge') out.push({ m: model('bridge'), x: cx, y: cy, a: isWay(t.x - 1, t.y) || isWay(t.x + 1, t.y) ? 0 : TAU / 4, bias: -60, t, flat: true });
     else if (t.t === 'redoubt') { out.push({ m: model('redoubt0'), x: cx, y: cy, a: 0, bias: -30, t }); out.push({ m: model('redoubt1'), x: cx, y: cy, a: 0, bias: 30, t }); }
-    else if (t.T.building) out.push({ m: model(t.T.hq ? 'hq' + t.owner : t.t), x: cx, y: cy, a: t.x < B.w / 2 ? 0 : Math.PI, bias: -2, t, bld: true });
+    else if (t.T.building) out.push({ m: model(t.T.hq ? 'hq' + t.owner : t.t), x: cx, y: cy, a: t.x < B.w / 2 || t.t === 'airfield' || t.t === 'barracks' ? 0 : Math.PI, bias: -2, t, bld: true });
     return out;
   }
   function makeProps(B) {
@@ -1487,7 +1889,7 @@
     for (const t of B.tiles) for (const p of tileProps(B, t, r)) props.push(p);
     return props;
   }
-  const TOPS = { hq: 58, factory: 42, town: 32, depot: 24, woods: 32, ridge: 20, redoubt: 9, bridge: 10 };      // how high the cursor's marker floats over each kind of tile
+  const TOPS = { hq: 58, factory: 42, town: 32, depot: 24, barracks: 22, airfield: 24, woods: 32, ridge: 20, hill: 10, grass: 12, redoubt: 9, bridge: 10 };      // how high the cursor's marker floats over each kind of tile
 
   /* ====================================================================================================
      HUD HELPERS
@@ -1570,16 +1972,17 @@
      among chips in its own colours, fire and smoke */
   function explode(F, m, ax, ay, lz, face, tf, id) {
     const hk = yawFrame(face), hq = hk * TAU / YAWS, out = rnd(0, TAU);
-    for (const M of m.tur ? [m.hull, m.tur] : [m.hull]) {
-      const isT = M === m.tur, st = sliceStrip(M, VAR.n, isT ? yawFrame(tf) : hk), sl = [];
+    for (const M of [m.hull, m.tur, m.rot]) {
+      if (!M) continue;
+      const isT = M !== m.hull, pv = M === m.tur ? m.piv : m.rpiv, st = sliceStrip(M, VAR.n, M === m.tur ? yawFrame(tf) : M === m.rot ? yawFrame(CLOCK * m.spin) : hk), sl = [];
       let px = 0, py = 0, pz = 0;
-      if (isT) { const p = m.piv; px = p[0] * Math.cos(hq) - p[1] * Math.sin(hq); py = p[0] * Math.sin(hq) + p[1] * Math.cos(hq); pz = p[2]; }
+      if (isT) { const p = pv; px = p[0] * Math.cos(hq) - p[1] * Math.sin(hq); py = p[0] * Math.sin(hq) + p[1] * Math.cos(hq); pz = p[2]; }
       for (let z = 0; z < st.n; z++) {
         const an = out + z * 2.4 + rnd(-0.5, 0.5), sp = (isT ? 22 : 10) + z * 1.5 + rnd(0, 12);
         sl.push({ x: 0, y: 0, h: z + pz + lz, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, vz: (isT ? 140 : 84) + z * 7 + rnd(0, 52), down: false, d: z * 0.006 });
       }
       F.wrecks.push({ M, st, x: ax, y: ay, px, py, sl, t: 0, life: 1.7 });
-      const v = M.v, a = isT ? tf : face, ca = Math.cos(a), sa = Math.sin(a);
+      const v = M.v, a = M === m.tur ? tf : face, ca = Math.cos(a), sa = Math.sin(a);
       for (let z = 0; z < v.h; z += 2) for (let y = 0; y < v.l; y += 2) for (let x = 0; x < v.w; x += 2) {
         const i = (z * v.l + y) * v.w + x, cc = v.d[i];
         if (!cc || hash2(i, id) > 0.07) continue;
@@ -1654,37 +2057,131 @@
     }
   }
 
+  /* ---------- how to play: five short pages. The tables are drawn straight from the rules data above ---------- */
+  const HELP_PAGES = ['Basics', 'Units', 'Terrain', 'Engineers', 'Buildings'];
   const HELP_ROWS = [['LS', 'Move the cursor'], ['A', 'Select, confirm, open menus'], ['B', 'Cancel, step back'], ['X', 'Next unit that can act'], ['LB', 'Previous unit'], ['RB', 'Next unit'], ['Y', 'End your turn'], ['RT', 'Hold to fast-forward']];
-  const HELP_RULES = [
-    'Move each unit once a turn, then attack, capture, build or wait. The forecast shows damage before you confirm.',
-    'Every unit beats something and loses to something: rifles beat heavy teams, heavy teams beat vehicles, scout cars beat rifles and field guns, tanks beat scout cars and field guns, field guns beat troops on foot from 2 to 4 tiles away.',
-    'Rifle squads and heavy teams capture: stand on a town, factory, depot or headquarters and choose Capture. It takes two turns at full strength; leaving resets it.',
-    'On open ground the same squads can Build. A redoubt gives cover 4, a depot pays and repairs like a town, a gun tower is a fixed gun with range 1 to 2 that the squad stays to man. Work takes the whole turn of the squad and the structure stands at the start of your next turn, as long as the squad is still there.',
-    'Every building you hold pays 100 credits a turn. Build new units at your factory while its tile is empty. The army that moves first is paid half on day 1.',
-    'Woods, towns and ridges give cover. Roads are fast. Only troops on foot can climb ridges. Your own towns and depots repair the unit standing on them.',
-    'Win by capturing the enemy headquarters or destroying every enemy unit.'
-  ];
+  const HELP_TEXT = {
+    Basics: [
+      'Move each unit once a turn, then attack, capture, repair, build or wait. The forecast shows the damage before you confirm.',
+      'Rifle squads and heavy teams capture: stand on a building and choose Capture. It takes two turns at full strength; walking off starts it again.',
+      'Towns, depots and headquarters pay 100 credits a turn. The army that moves first is paid half on day 1.',
+      'New units come from barracks (troops), factories (vehicles) and airfields (aircraft), one a turn each, while the building\'s tile is empty.',
+      'Win by capturing the enemy headquarters or destroying every enemy unit. If neither happens by the last day, the army holding more wins.',
+      'While you choose a move, red brackets mark the enemies you could really hit from the tile under the cursor. Point at an enemy you cannot attack to see why.'
+    ],
+    Units: [
+      'A unit hits less hard as it loses strength. Field guns shell from a distance, cannot fire after moving and are never answered.',
+      'Heavy teams, tanks, flak tracks and gun towers reach 2 tiles with direct fire, which needs a clear line. Aircraft fly over everything and get no cover.'
+    ],
+    Terrain: [
+      'Cover: each point takes 10% off the damage a unit at full strength takes. Troops on foot and vehicles count differently; aircraft never get any.',
+      'High ground (hills and ridges): a ranged shot reaches one tile further, hits 10% harder downhill and passes over woods and buildings.',
+      'Hollows: direct fire from 2 or more tiles away cannot reach in unless it comes from high ground. Firing out of one reaches a tile less.',
+      'Hiding: troops on foot in woods or tall grass cannot be picked out by direct fire from 2 or more tiles away. Step next to them.',
+      'Line of fire: direct fire at 2 tiles or more is stopped by woods, hills, ridges and buildings in between.',
+      'Field guns and aircraft ignore height, hollows, hiding and line of fire, and nothing hides from them.'
+    ],
+    Engineers: [
+      'Engineers come from a barracks. On open ground or tall grass they can Build: the money is spent at once and the structure stands at the start of your next turn, if they are still on the tile.',
+      'Beside a damaged friendly unit they can Repair it: 3 strength back for their action. They are weak in a fight, but their charges wreck gun towers.'
+    ],
+    Buildings: [
+      'Buildings change hands when a rifle squad or heavy team captures them. Take the enemy\'s barracks, factory or airfield and it builds for you.',
+      'A unit standing on a production building blocks it: keep your own doors clear, and park on the enemy\'s.',
+      'Your towns and depots mend the ground unit standing on them by 2 strength a turn; airfields do the same for aircraft.'
+    ]
+  };
+  let HELP_PAGE = 0;
+  function helpTurn(ctl, nv) {
+    const d = (ctl.hit.rb || nv.x > 0 ? 1 : 0) - (ctl.hit.lb || nv.x < 0 ? 1 : 0);
+    if (d) { HELP_PAGE = (HELP_PAGE + d + HELP_PAGES.length) % HELP_PAGES.length; if (!AG.demo) sfx.tick(); }
+  }
+  function helpBullets(c, list, x, y, maxW, size) {
+    for (const s of list) { c.fillStyle = '#ffcf8a'; c.fillRect(x, y - 5, 10, 10); y += wrap(c, s, x + 28, y, maxW - 28, size + 8, size, '#f4ead8', 500) * (size + 8) + 14; }
+    return y;
+  }
+  function helpPips(c, x, y, n) { for (let i = 0; i < 4; i++) { c.fillStyle = i < n ? '#b9d98a' : 'rgba(255,255,255,0.14)'; c.fillRect(x + i * 17, y - 7, 12, 14); } }
+  function helpArt(c, id, x, y, wdt, hgt, s, dy) {       // a model in a little window: a unit type, a building or a structure
+    rr(c, x, y, wdt, hgt, 8); c.fillStyle = 'rgba(64,74,44,0.9)'; c.fill();
+    c.save(); rr(c, x, y, wdt, hgt, 8); c.clip(); c.imageSmoothingEnabled = false;
+    const sx = x + wdt / 2, sy = y + hgt - (dy || 14);
+    if (UNITS[id]) { const m = unitModel(0, id); blitUnit(c, m, VAR.n, 0.5, 0.5, sx, sy, s, 0); }
+    else if (id === 'redoubt') { blit(c, model('redoubt0').hull, VAR.n, 0, sx, sy, s); blit(c, model('redoubt1').hull, VAR.n, 0, sx, sy, s); }
+    else blit(c, model(id === 'hq' ? 'hq0' : id).hull, VAR.o0, 0, sx, sy, s);
+    c.restore();
+  }
   function drawHelp(c) {
+    const page = HELP_PAGES[HELP_PAGE], X0 = 170, X1 = 1750, head = (s, x, y) => gfx.text(c, s, x, y, 21, '#ffcf8a', 'left', 'ui', 700);
     c.fillStyle = 'rgba(10,8,14,0.72)'; c.fillRect(0, 0, W, H);
     panel(c, 110, 40, 1700, 1000, 0.96, 22);
-    gfx.text(c, 'HOW TO PLAY', 170, 100, 44, '#ffe9bf', 'left', 'display');
-    gfx.text(c, 'Controls', 170, 170, 30, '#ffcf8a', 'left', 'ui', 700);
-    HELP_ROWS.forEach((r, i) => { const y = 226 + i * 56; const gw = glyph(c, r[0], 170, y, 1.1); gfx.text(c, r[1], 170 + Math.max(gw, 76) + 22, y + 1, 26, '#f4ead8', 'left', 'ui', 500); });
-    gfx.text(c, 'Battle scenes can be switched', 170, 700, 22, '#cfc3b0', 'left', 'ui', 500);
-    gfx.text(c, 'on and off from the title menu', 170, 730, 22, '#cfc3b0', 'left', 'ui', 500);
-    gfx.text(c, 'and from the menu you get by', 170, 760, 22, '#cfc3b0', 'left', 'ui', 500);
-    gfx.text(c, 'pressing A on empty ground.', 170, 790, 22, '#cfc3b0', 'left', 'ui', 500);
-    gfx.text(c, 'The rules', 700, 170, 30, '#ffcf8a', 'left', 'ui', 700);
-    let y = 216;
-    for (const s of HELP_RULES) { c.fillStyle = '#ffcf8a'; c.fillRect(700, y - 5, 10, 10); y += wrap(c, s, 728, y, 1030, 30, 23, '#f4ead8', 500) * 30 + 12; }
-    gfx.text(c, 'Units', 700, y + 14, 30, '#ffcf8a', 'left', 'ui', 700); y += 54;
-    ORDER.forEach((k, i) => {
-      const U = UNITS[k], yy = y + i * 36;
-      gfx.text(c, U.label, 700, yy, 23, '#ffe9bf', 'left', 'ui', 700);
-      gfx.text(c, U.cost + ' cr', 850, yy, 23, '#cfc3b0', 'left', 'ui', 500);
-      gfx.text(c, 'move ' + U.move + ' ' + MOVES[U.mt].toLowerCase() + (U.indirect ? ', range ' + U.rmin + '-' + U.rmax : '') + '. ' + U.role, 940, yy, 21, '#f4ead8', 'left', 'ui', 500);
-    });
-    hints(c, 170, 990, [['B', 'Back']]);
+    gfx.text(c, 'HOW TO PLAY', X0, 100, 44, '#ffe9bf', 'left', 'display');
+    let tx = X1;       // the page tabs, right to left
+    for (let i = HELP_PAGES.length - 1; i >= 0; i--) {
+      const lab = (i + 1) + '  ' + HELP_PAGES[i], on = i === HELP_PAGE; c.font = '700 22px ' + gfx.FONT_UI; const tw = c.measureText(lab).width + 32;
+      rr(c, tx - tw, 78, tw, 44, 10); c.fillStyle = on ? 'rgba(127,180,230,0.3)' : 'rgba(255,255,255,0.05)'; c.fill(); if (on) { c.strokeStyle = '#cfe6ff'; c.lineWidth = 2; c.stroke(); }
+      gfx.text(c, lab, tx - tw / 2, 101, 22, on ? '#fff' : '#cfc3b0', 'center', 'ui', 700); tx -= tw + 10;
+    }
+    c.fillStyle = 'rgba(255,226,180,0.18)'; c.fillRect(X0, 140, X1 - X0, 2);
+    const T = HELP_TEXT[page];
+    if (page === 'Basics') {
+      gfx.text(c, 'Controls', X0, 190, 30, '#ffcf8a', 'left', 'ui', 700);
+      HELP_ROWS.forEach((r, i) => { const y = 246 + i * 56; const gw = glyph(c, r[0], X0, y, 1.1); gfx.text(c, r[1], X0 + Math.max(gw, 76) + 22, y + 1, 26, '#f4ead8', 'left', 'ui', 500); });
+      wrap(c, 'Battle scenes can be switched on and off from the title menu and from the menu you get by pressing A on empty ground.', X0, 740, 440, 30, 22, '#cfc3b0', 500);
+      gfx.text(c, 'The rules', 700, 190, 30, '#ffcf8a', 'left', 'ui', 700);
+      helpBullets(c, T, 700, 240, 1040, 24);
+    } else if (page === 'Units') {
+      const cx = [X0, 500, 590, 790, 890, 1325], y0 = 178;
+      ['Unit', 'Cost', 'Moves', 'Range', 'Beats', 'Loses to'].forEach((s, i) => head(s, cx[i] + (i === 0 ? 86 : 0), y0));
+      TYPES.forEach((k, i) => {
+        const U = UNITS[k], y = y0 + 22 + i * 64, mu = matchups(k);
+        if (i % 2 === 0) { c.fillStyle = 'rgba(255,255,255,0.035)'; c.fillRect(X0 - 10, y, X1 - X0 + 20, 64); }
+        helpArt(c, k, X0, y + 3, 74, 58, 1, k === 'gunship' || k === 'fighter' ? 22 : 12);
+        gfx.text(c, U.label, cx[0] + 86, y + 22, 23, '#ffe9bf', 'left', 'ui', 700);
+        gfx.text(c, ARMY[0].units[k] + ' / ' + ARMY[1].units[k], cx[0] + 86, y + 46, 17, '#a99f90', 'left', 'ui', 500);
+        gfx.text(c, k === 'tower' ? STRUCTS.tower.cost + '' : U.cost + '', cx[1], y + 32, 22, '#ffe2a0', 'left', 'ui', 700);
+        gfx.text(c, U.fixed ? 'fixed' : U.move + ' ' + MOVES[U.mt].toLowerCase(), cx[2], y + 32, 21, '#f4ead8', 'left', 'ui', 500);
+        gfx.text(c, (U.rmin === U.rmax ? '' + U.rmin : U.rmin + '-' + U.rmax) + (U.indirect ? ' arc' : ''), cx[3], y + 32, 21, '#f4ead8', 'left', 'ui', 500);
+        c.font = '500 19px ' + gfx.FONT_UI; const one = s => c.measureText(s).width <= 420;
+        if (one(mu.beats || '\u2013')) gfx.text(c, mu.beats || '\u2013', cx[4], y + 32, 19, '#b9e6a0', 'left', 'ui', 500); else wrap(c, mu.beats, cx[4], y + 21, 420, 23, 19, '#b9e6a0', 500);
+        if (one(mu.fears || '\u2013')) gfx.text(c, mu.fears || '\u2013', cx[5], y + 32, 19, '#f0a090', 'left', 'ui', 500); else wrap(c, mu.fears, cx[5], y + 21, 420, 23, 19, '#f0a090', 500);
+      });
+      helpBullets(c, T, X0, y0 + 22 + TYPES.length * 64 + 34, X1 - X0, 21);
+    } else if (page === 'Terrain') {
+      const cx = [X0, 370, 470, 590, 740], y0 = 178, list = Object.keys(TERRAIN);
+      ['Ground', 'Troops', 'Vehicles', 'Move cost', 'What it does'].forEach((s, i) => head(s, cx[i], y0));
+      gfx.text(c, 'foot wheels tracks', cx[3], y0 + 22, 13, '#a99f90', 'left', 'ui', 500);
+      list.forEach((k, i) => {
+        const Q = TERRAIN[k], y = y0 + 38 + i * 46, tags = [];
+        if (i % 2 === 0) { c.fillStyle = 'rgba(255,255,255,0.035)'; c.fillRect(X0 - 10, y, 890, 46); }
+        if (Q.high) tags.push('high ground'); if (Q.low) tags.push('shelters'); if (Q.hide) tags.push('hides troops'); if (Q.blocks) tags.push('blocks fire');
+        if (Q.income) tags.push('pays ' + Q.income); if (Q.builds) tags.push('builds'); if (Q.repair) tags.push(Q.repairAir ? 'mends aircraft' : 'mends');
+        gfx.text(c, Q.name, cx[0], y + 23, 22, '#ffe9bf', 'left', 'ui', 700);
+        helpPips(c, cx[1], y + 23, Q.cover); helpPips(c, cx[2], y + 23, Q.coverV);
+        ['foot', 'wheels', 'tracks'].forEach((m, j) => gfx.text(c, Q.cost[m] ? '' + Q.cost[m] : '\u2013', cx[3] + 12 + j * 34, y + 23, 21, Q.cost[m] ? '#f4ead8' : '#8f877c', 'center', 'ui', 500));
+        gfx.text(c, tags.join(', '), cx[4], y + 23, 19, '#cfc3b0', 'left', 'ui', 500);
+      });
+      helpBullets(c, T, 1090, 196, X1 - 1090, 21);
+    } else {
+      const rows = page === 'Engineers' ? STRUCT_ORDER : ['town', 'depot', 'hq', 'barracks', 'factory', 'airfield'], y0 = helpBullets(c, T, X0, 186, X1 - X0, 22) + 4, rh = Math.min(112, Math.floor((960 - y0) / rows.length));
+      rows.forEach((k, i) => {
+        const y = y0 + i * rh, Q = TERRAIN[k], col = i % 2, x = X0 + col * 0;
+        if (i % 2 === 0) { c.fillStyle = 'rgba(255,255,255,0.035)'; c.fillRect(X0 - 10, y, X1 - X0 + 20, rh); }
+        helpArt(c, k, x, y + 4, 150, rh - 8, k === 'hq' ? 1 : 2, k === 'tower' ? 18 : k === 'redoubt' ? 40 : k === 'hq' ? 26 : k === 'town' || k === 'factory' ? 34 : 44);
+        if (page === 'Engineers') {
+          const Sx = STRUCTS[k];
+          gfx.text(c, Sx.label, x + 176, y + rh / 2 - 14, 26, '#ffe9bf', 'left', 'ui', 700);
+          gfx.text(c, Sx.cost + ' cr', x + 176, y + rh / 2 + 18, 22, '#ffe2a0', 'left', 'ui', 700);
+          gfx.text(c, Sx.role, 560, y + rh / 2 - 14, 22, '#f4ead8', 'left', 'ui', 500);
+          gfx.text(c, Sx.near ? 'Must go up on a tile next to a building you own. Can be captured.' : k === 'tower' ? 'The engineers step out to the next tile when it stands. Beats ' + matchups('tower').beats.toLowerCase() + '.' : k === 'depot' ? 'Can be captured like a town.' : 'Cover ' + TERRAIN.redoubt.cover + ' for troops, ' + TERRAIN.redoubt.coverV + ' for vehicles.', 560, y + rh / 2 + 18, 20, '#cfc3b0', 'left', 'ui', 500);
+        } else {
+          gfx.text(c, Q.name, x + 176, y + rh / 2 - 14, 26, '#ffe9bf', 'left', 'ui', 700);
+          gfx.text(c, Q.income ? 'Pays ' + Q.income + ' cr a turn' : 'No income', x + 176, y + rh / 2 + 18, 22, Q.income ? '#ffe2a0' : '#a99f90', 'left', 'ui', 700);
+          gfx.text(c, Q.builds ? 'Builds ' + Q.builds.map(u => UNITS[u].label.toLowerCase() + ' (' + UNITS[u].cost + ')').join(', ') : Q.hq ? 'Lose it and the battle is lost.' : 'Captured for income.', 560, y + rh / 2 - 14, 22, '#f4ead8', 'left', 'ui', 500);
+          gfx.text(c, (Q.repair ? (Q.repairAir ? 'Mends the aircraft over it by ' : 'Mends the ground unit on it by ') + Q.repair + ' a turn. ' : '') + 'Cover ' + Q.cover + ' for troops, ' + Q.coverV + ' for vehicles.' + (STRUCTS[k] ? ' Engineers can raise one for ' + STRUCTS[k].cost + '.' : ''), 560, y + rh / 2 + 18, 20, '#cfc3b0', 'left', 'ui', 500);
+        }
+      });
+    }
+    hints(c, X0, 1000, [['LB', 'Previous page'], ['RB', 'Next page'], ['B', 'Back']]);
   }
 
   /* ====================================================================================================
@@ -1712,7 +2209,8 @@
     const human = () => !P.auto[B.turn];
     const proj = (ax, ay) => pj(MV, ax, ay);
     const ux = u => u.vx * TILE + HT, uy = u => u.vy * TILE + HT;
-    const liftOf = t => (t.T.lift || 0) * 2;                     // the rules give heights in the old, coarser art pixels
+    const liftOf = t => (t.T.low ? -2 : t.T.lift || 0) * 2;      // the rules give heights in the old, coarser art pixels; a hollow sinks a little
+    const standZ = u => (isAir(u) ? (u.grow < 1 ? 0 : ALT[u.type]) : liftOf(B.tiles[clamp(Math.round(u.vy), 0, h - 1) * w + clamp(Math.round(u.vx), 0, w - 1)]));
     function pop(u, str, col) { pops.push({ x: ux(u), y: uy(u), z: 32, str, col, t: 0 }); }
     function say(s) { P.note = s; P.noteT = 2.2; }
     function decal(wx, wy, fn) { const d = G.dx; d.save(); d.translate(wx, wy * SQ); d.scale(1, SQ); fn(d); d.restore(); }
@@ -1760,23 +2258,27 @@
       flashAt(F2, mz[0], mz[1], mz[2], big ? 8 : 4.8);
       puff(F2, mz[0], mz[1], mz[2], 4, ['#d8d2c8'], { vx: Math.cos(ang) * 20, vy: Math.sin(ang) * 20, sp: 10, up: 4, life: 0.3, size: 2, grow: 6 });
       if (kind === 'rifle' || kind === 'mg') { const n = kind === 'mg' ? 6 : 3; for (let i = 0; i < n; i++) F2.shots.push({ x0: mz[0], y0: mz[1], z0: mz[2], x1: tx + rnd(-8, 8), y1: ty + rnd(-8, 8), z1: tz + rnd(-4, 6), t: -i * (fly - 0.12) / n, dur: 0.12, kind: 0, arc: 0, col: tcol }); }
-      else F2.shots.push({ x0: mz[0], y0: mz[1], z0: mz[2], x1: tx, y1: ty, z1: tz, t: 0, dur: fly, kind: kind === 'cannon' ? 1 : 2, arc: kind === 'shell' ? 68 : kind === 'rocket' ? 10 : 0, col: tcol });
+      else F2.shots.push({ x0: mz[0], y0: mz[1], z0: mz[2], x1: tx, y1: ty, z1: tz, t: 0, dur: fly, kind: kind === 'cannon' ? 1 : 2, arc: kind === 'shell' ? 68 : kind === 'charge' ? 34 : kind === 'rocket' ? 10 : 0, col: tcol });
     }
-    const flyTime = kind => (kind === 'shell' ? 0.75 : kind === 'rocket' ? 0.4 : kind === 'cannon' ? 0.16 : 0.34);
-    function shotSound(kind) { if (kind === 'rifle' || kind === 'mg') snd('shoot'); else { snd(kind === 'rocket' ? 'dash' : 'bump'); fx.shake(kind === 'rocket' ? 0.06 : 0.14); } }
+    const flyTime = kind => (kind === 'shell' ? 0.75 : kind === 'charge' ? 0.5 : kind === 'rocket' ? 0.4 : kind === 'cannon' ? 0.16 : 0.34);
+    const shotKind = (a, d) => (a.type === 'engineer' && UNITS[d.type].fixed ? 'charge' : UNITS[a.type].shot);      // engineers throw demolition charges at gun towers
+    function chargeFx(F2, tx, ty, tz) { flashAt(F2, tx, ty, tz + 4, 13); puff(F2, tx, ty, tz + 2, 8, ['#4a4448', '#6b6468', '#8a8480'], { spread: 12, sp: 22, up: 26, life: 0.7, size: 4, grow: 10 }); for (let i = 0; i < 8; i++) F2.parts.push({ kind: 3, x: tx, y: ty, z: tz + 4, vx: rnd(-90, 90), vy: rnd(-90, 90), vz: rnd(60, 170), t: 0, life: rnd(0.3, 0.6), c1: i % 2 ? '#ffe9a8' : '#8a8480', size: 1 }); }
+    function shotSound(kind) { if (kind === 'rifle' || kind === 'mg') snd('shoot'); else if (kind === 'charge') snd('dash'); else { snd(kind === 'rocket' ? 'dash' : 'bump'); fx.shake(kind === 'rocket' ? 0.06 : 0.14); } }
     function hitFx(F2, tx, ty, tz) {
       for (let i = 0; i < 10; i++) F2.parts.push({ kind: 3, x: tx + rnd(-6, 6), y: ty + rnd(-6, 6), z: tz, vx: rnd(-68, 68), vy: rnd(-68, 68), vz: rnd(40, 140), t: 0, life: rnd(0.25, 0.5), c1: i % 2 ? '#ffe9a8' : '#ffb04a', size: 1 });
       puff(F2, tx, ty, tz + 2, 3, ['#8a8480'], { spread: 8, sp: 10, up: 16, life: 0.4, size: 3, grow: 8 });
     }
     /* the on-table version of a shot, used when battle scenes are off */
     function shotSteps(a, d, dmg, hpAfter, dead) {
-      const ang = Math.atan2(d.y - a.y, d.x - a.x), kind = UNITS[a.type].shot, m = unitModel(a.team, a.type), fly = flyTime(kind);
+      const ang = Math.atan2(d.y - a.y, d.x - a.x), kind = shotKind(a, d), m = unitModel(a.team, a.type), fly = flyTime(kind);
       seq.push({ dur: 0.24, on() { P.focus = a; if (m.tur) a.taim = ang; else a.aim = ang; } });
       seq.push({ dur: fly, on() { a.rec = kind === 'cannon' || kind === 'shell' ? 6 : 2; fireShot(F, kind, muzzle(a, ang), ang, ux(d), uy(d), 8 + d.lz, fly, a.team); shotSound(kind); } });
       seq.push({
         dur: dead ? 0.5 : 0.34, on() {
           d.shp = hpAfter; d.hurt = 0.25;
           hitFx(F, ux(d), uy(d), 8 + d.lz);
+          if (kind === 'charge') { chargeFx(F, ux(d), uy(d), d.lz); fx.shake(0.25); }
+          else if (a.type === 'flak' && isAir(d)) for (let i = 0; i < 3; i++) puff(F, ux(d) + rnd(-12, 12), uy(d) + rnd(-10, 10), d.lz + rnd(0, 12), 2, ['#3a3438', '#5a5458'], { spread: 4, sp: 8, up: 4, life: 0.55, size: 3, grow: 8 });
           pop(d, dmg >= 10 ? '-' + (Math.round(dmg) / 10).toFixed(1).replace('.0', '') : '0', dmg >= 10 ? '#ffd27a' : '#cfc7bb');
           if (dead) boom(d); else { snd('hit'); buzz(0.35, 0.5, 110); fx.shake(0.1); }
         }
@@ -1802,48 +2304,60 @@
         for (const [x, y] of [[36, 96], [104, 104], [184, 94], [26, 306], [214, 310]]) put('ridge' + Math.floor(r() * 3), x, y, Math.floor(r() * 4) * TAU / 4);
       } else if (kind === 'town') { put('town', 62, 92, 0); put('town', 172, 98, Math.PI); }
       else if (kind === 'factory' || kind === 'depot') put(kind, 118, 96, 0);
+      else if (kind === 'barracks') { put('barracks', 70, 92, 0); put('barracks', 186, 100, 0); }
+      else if (kind === 'airfield') put('airfield', 150, 96, 0);
       else if (kind === 'hq') put('hq' + t.owner, 118, 102, 0);
+      else if (kind === 'hill') { for (const [x, y] of [[30, 92], [86, 100], [150, 92], [212, 100]]) put('hill' + Math.floor(r() * 3), x, y, 0, -8); }
+      else if (kind === 'grass') { for (const [x, y] of [[30, 96], [84, 102], [140, 94], [200, 100], [26, 300], [84, 310], [150, 304], [214, 310], [22, 160], [226, 236]]) { const k = Math.floor(r() * 3); put('grass' + k + '0', x, y, 0, -30); put('grass' + k + '1', x, y, 0, 30); } }
       return out;
     }
     function buildBattle(a, d, r, aHp, dHp) {
       const mkSide = (u, hp0, role) => {
         const t = B.tiles[u.y * w + u.x], side = u.team, m = unitModel(u.team, u.type), n0 = modelCount(u.type, hp0), n1 = modelCount(u.type, u.hp);
-        const face = side ? Math.PI - 0.22 : 0.22, models = FORM[n0].map((q, i) => ({ i, x: side ? 480 - q[0] : q[0], y: q[1], alive: true, doomed: false, hurt: 0, rec: 0, face, tf: face, taim: face, m }));
-        const sp = sceneProps(side, t);
-        if (t.t === 'redoubt') for (const q of models) { sp.push({ m: model('redoubt0'), x: q.x, y: q.y, a: 0, bias: -30, V: VAR.n }); sp.push({ m: model('redoubt1'), x: q.x, y: q.y, a: 0, bias: 30, V: VAR.n }); }
-        return { u, t, side, role, m, U: UNITS[u.type], hp0, hp1: Math.max(0, u.hp), show: hp0, n0, n1, models, props: sp, ground: null, items: [], bump: 0 };
+        const air = isAir(u), zs = air ? [34, 46, 26, 40, 30] : null;
+        const face = side ? Math.PI - 0.22 : 0.22, models = FORM[n0].map((q, i) => ({ i, x: side ? 480 - q[0] : q[0], y: q[1] + (air ? 26 : 0), z: air ? zs[i] : t.t === 'hill' ? 8 : t.T.low ? -2 : 0, alive: true, doomed: false, hurt: 0, rec: 0, face, tf: face, taim: face, m }));
+        const sp = air ? [] : sceneProps(side, t);
+        if (!air && t.t === 'redoubt') for (const q of models) { sp.push({ m: model('redoubt0'), x: q.x, y: q.y, a: 0, bias: -30, V: VAR.n }); sp.push({ m: model('redoubt1'), x: q.x, y: q.y, a: 0, bias: 30, V: VAR.n }); }
+        if (!air && t.t === 'grass') for (const q of models) { sp.push({ m: model('grass00'), x: q.x, y: q.y, a: 0, bias: -30, V: VAR.n }); sp.push({ m: model('grass01'), x: q.x, y: q.y, a: 0, bias: 30, V: VAR.n }); }
+        if (!air && t.t === 'hill') for (const q of models) sp.push({ m: model('hill' + (q.i % 3)), x: q.x, y: q.y, a: 0, bias: -4, V: VAR.n });
+        return { u, t, side, role, m, air, U: UNITS[u.type], hp0, hp1: Math.max(0, u.hp), show: hp0, n0, n1, models, props: sp, ground: null, items: [], bump: 0 };
       };
       const A = mkSide(a, aHp, 'Attacking'), D = mkSide(d, dHp, 'Defending'), bs = { a, d, r, A, D, sides: a.team === 0 ? [A, D] : [D, A], F: newFx(), ev: [], ei: 0, t: 0, tasks: [], skipped: false, step: null };
       const ev = (at, fn) => bs.ev.push({ at, fn });
       /* one side fires with everything it has left; the other loses `kills` models as its strength ticks from h0 to h1 */
       const volley = (from, to, t0, shooters, kills, h0, h1) => {
-        const kind = from.U.shot, H = shooters.length, gap = Math.min(0.1, 0.42 / H), dir = from.side ? -1 : 1;
-        const fly = kind === 'shell' ? 0.72 : kind === 'rocket' ? 0.36 : kind === 'cannon' ? 0.15 : 0.3;
+        const kind = shotKind(from.u, to.u), H = shooters.length, gap = Math.min(0.1, 0.42 / H), dir = from.side ? -1 : 1;
+        const fly = kind === 'shell' ? 0.72 : kind === 'charge' ? 0.55 : kind === 'rocket' ? 0.36 : kind === 'cannon' ? 0.15 : 0.3;
+        const lx = from.air ? dir * 24 : 0, lz = from.air ? -9 : 0;      // aircraft dip into a strafing run and fire at the bottom of it
         const alive = to.models.filter(q => !q.doomed), victims = alive.slice(alive.length - kills), others = alive.slice(0, alive.length - kills);
         for (const q of victims) q.doomed = true;
         const dieAt = victims.map((q, j) => Math.min(H - 1, Math.floor((j + 1) * H / kills) - 1));
         ev(t0 - 0.26, () => { for (const q of shooters) q.taim = from.side ? Math.PI : 0; });
         shooters.forEach((sh, i) => {
           const dying = victims.filter((q, j) => dieAt[j] === i), tg = dying[0] || others[i % (others.length || 1)] || victims[victims.length - 1], tf = t0 + i * gap;
+          if (from.air) sh.dv = tf - 0.3;
           ev(tf, () => {
             const ang = from.side ? Math.PI : 0, m = sh.m, p = m.piv || [0, 0, 0], ca = Math.cos(sh.face), sa = Math.sin(sh.face);
-            const pts = m.muzs ? m.muzs.map(q => [sh.x + q[0] * ca - q[1] * sa, sh.y + q[0] * sa + q[1] * ca, q[2]]) : [[sh.x + p[0] * ca - p[1] * sa + Math.cos(ang) * m.muz[0], sh.y + p[0] * sa + p[1] * ca + Math.sin(ang) * m.muz[0], m.muz[1]]];
+            const pts = m.muzs ? m.muzs.map(q => [sh.x + lx + q[0] * ca - q[1] * sa, sh.y + q[0] * sa + q[1] * ca, q[2] + sh.z + lz]) : [[sh.x + lx + p[0] * ca - p[1] * sa + Math.cos(ang) * m.muz[0], sh.y + p[0] * sa + p[1] * ca + Math.sin(ang) * m.muz[0], m.muz[1] + sh.z + lz]];
             sh.rec = kind === 'cannon' || kind === 'shell' ? 6 : 2;
             pts.forEach((mz, j) => {
               if (kind === 'shell') {      // lobbed: out through the top of one panel, down into the other
                 flashAt(bs.F, mz[0], mz[1], mz[2], 8); puff(bs.F, mz[0], mz[1], mz[2], 5, ['#d8d2c8'], { vx: dir * 24, sp: 12, up: 10, life: 0.4, size: 3, grow: 7 });
                 bs.F.shots.push({ x0: mz[0], y0: mz[1], z0: mz[2], x1: mz[0] + dir * 90, y1: mz[1], z1: 330, t: 0, dur: 0.34, kind: 2, arc: 0, col: from.side ? '#ffb45a' : '#bff4ff' });
-                bs.F.shots.push({ x0: tg.x - dir * 70, y0: tg.y, z0: 340, x1: tg.x, y1: tg.y, z1: 6, t: -0.36, dur: fly - 0.36, kind: 2, arc: 0, col: from.side ? '#ffb45a' : '#bff4ff' });
-              } else fireShot(bs.F, kind === 'rifle' ? 'mg' : kind, mz, ang, tg.x + (j - (pts.length - 1) / 2) * 6, tg.y, 9, fly, from.side);
+                bs.F.shots.push({ x0: tg.x - dir * 70, y0: tg.y, z0: 340, x1: tg.x, y1: tg.y, z1: 6 + tg.z, t: -0.36, dur: fly - 0.36, kind: 2, arc: 0, col: from.side ? '#ffb45a' : '#bff4ff' });
+              } else if (kind === 'charge') { if (j < 2) bs.F.shots.push({ x0: mz[0], y0: mz[1], z0: mz[2] + 6, x1: tg.x + (j ? 10 : -8), y1: tg.y + (j ? 8 : -6), z1: 5 + tg.z, t: -j * 0.08, dur: fly - 0.08, kind: 2, arc: 60, col: '#ffd27a' }); }
+              else fireShot(bs.F, kind === 'rifle' ? 'mg' : kind, mz, ang, tg.x + (j - (pts.length - 1) / 2) * 6, tg.y, 9 + tg.z, fly, from.side);
             });
             if (i % 2 === 0 || kind !== 'rifle') shotSound(kind);
             buzz(0.2, 0.3, 60);
           });
           ev(tf + fly, () => {
-            hitFx(bs.F, tg.x, tg.y, 9);
+            hitFx(bs.F, tg.x, tg.y, 9 + tg.z);
+            if (kind === 'charge') { chargeFx(bs.F, tg.x, tg.y, tg.z); fx.shake(0.3); snd('bump'); }
+            else if (from.u.type === 'flak' && to.air) for (let b = 0; b < 3; b++) puff(bs.F, tg.x + rnd(-18, 18), tg.y + rnd(-12, 12), tg.z + rnd(-2, 14), 2, ['#3a3438', '#5a5458'], { spread: 4, sp: 8, up: 4, life: 0.6, size: 3, grow: 9 });
             to.show = Math.round(lerp(h0, h1, (i + 1) / H)); to.bump = 1;
-            if (dying.length) { for (const q of dying) { q.alive = false; explode(bs.F, q.m, q.x, q.y, 0, q.face, q.tf, q.i + 7); } fx.shake(0.4); fx.flash('#ffd9a0', 0.12); snd('boom'); buzz(0.9, 0.7, 240); }
-            else { tg.hurt = 0.25; if (kind === 'shell' || kind === 'cannon' || kind === 'rocket') { puff(bs.F, tg.x, tg.y, 6, 5, ['#6b6468', '#8a8480'], { spread: 10, sp: 14, up: 18, life: 0.5, size: 4, grow: 8 }); fx.shake(0.15); } snd('hit'); buzz(0.35, 0.5, 100); }
+            if (dying.length) { for (const q of dying) { q.alive = false; explode(bs.F, q.m, q.x, q.y, q.z, q.face, q.tf, q.i + 7); } fx.shake(0.4); fx.flash('#ffd9a0', 0.12); snd('boom'); buzz(0.9, 0.7, 240); }
+            else { tg.hurt = 0.25; if (kind === 'shell' || kind === 'cannon' || kind === 'rocket') { puff(bs.F, tg.x, tg.y, 6 + tg.z, 5, ['#6b6468', '#8a8480'], { spread: 10, sp: 14, up: 18, life: 0.5, size: 4, grow: 8 }); fx.shake(0.15); } snd('hit'); buzz(0.35, 0.5, 100); }
           });
         });
         return t0 + (H - 1) * gap + fly;
@@ -1856,7 +2370,7 @@
       // everything the scene will draw is baked or painted a little at a time before it opens
       for (const sd of bs.sides) {
         const x0 = sd.side ? 233 : 10;
-        bs.tasks.push(() => { sd.ground = groundPatch(sd.t.t === 'hq' ? 'hq' : sd.t.t, 236, 195, x0, 50); });
+        bs.tasks.push(() => { sd.ground = groundPatch(sd.air ? 'sky' : sd.t.t, 236, 195, x0, 50); });
         for (const p of sd.props) bs.tasks.push(() => { frame(p.m.hull, p.V, yawFrame(p.a)); shadowFrame(p.m.hull, yawFrame(p.a)); });
         for (const ang of [sd.models[0].face, sd.side ? Math.PI : 0]) { bs.tasks.push(() => frame(sd.m.hull, VAR.n, yawFrame(ang))); if (sd.m.tur) bs.tasks.push(() => frame(sd.m.tur, VAR.n, yawFrame(ang))); }
       }
@@ -1934,19 +2448,39 @@
       const r = doConstruct(B, u, kind);
       seq.push({ dur: 0.55, on() { P.focus = u; showSite(r.t); pop(u, STRUCTS[kind].label + ' started', ARMY[u.team].pale); snd('coin'); buzz(0.3, 0.4, 120); } });
     }
-    /* a finished structure drops into place slice by slice */
+    /* engineers mend the unit beside them: a shower of sparks, then the strength comes back */
+    function animRepair(u, d) {
+      const r = doRepair(B, u, d), ang = Math.atan2(d.y - u.y, d.x - u.x);
+      seq.push({ dur: 0.22, on() { P.focus = u; u.aim = ang; } });
+      seq.push({
+        dur: 0.8, on() { snd('spring'); buzz(0.25, 0.4, 140); this.n = 0; },
+        tick(k) {
+          if (k * 9 < this.n) return; this.n++;
+          const x = ux(d) + rnd(-12, 12), y = uy(d) + rnd(-9, 9), z = d.lz + rnd(4, 16);
+          sparks(F, x, y, z, 3, ['#fff3c4', '#ffd27a', '#9fe8ff'], 46); flashAt(F, x, y, z, 2.4);
+          if (this.n % 3 === 0) snd('tick');
+        },
+        off() { d.shp = d.hp; pop(d, '+' + r.healed, '#a8e6a0'); snd('pickup'); buzz(0.45, 0.3, 130); puff(F, ux(d), uy(d), d.lz + 4, 5, ['#d8f0c8', '#a8e6a0'], { spread: 12, sp: 8, up: 16, life: 0.5, size: 2, grow: 4, soft: 0.8 }); }
+      });
+      seq.push({ dur: 0.25 });
+    }
+    /* a finished structure drops into place slice by slice. A gun tower's builders hop out to the tile beside it */
     function raiseSteps(r) {
-      const t = r.t, A = ARMY[r.unit.team];
-      if (r.kind === 'tower') { r.unit.grow = 0; r.unit.dim = false; ghosts.push(r.was); }
+      const t = r.t, A = ARMY[r.unit.team], mv = r.kind === 'tower' ? r.moved : null, tx = mv ? mv.to % w : 0, ty = mv ? (mv.to / w) | 0 : 0;
+      if (r.kind === 'tower') { r.unit.grow = 0; r.unit.dim = false; if (mv) { mv.u.vx = t.x; mv.u.vy = t.y; } }
       let mine = [];
       seq.push({
         dur: 0.95, on() {
           P.focus = r.unit; clearSite(t, true); snd('spring'); buzz(0.4, 0.3, 160);
-          if (r.kind === 'tower') { const gi = ghosts.indexOf(r.was); if (gi >= 0) ghosts.splice(gi, 1); }
-          else { G.repaint(t.x, t.y); mine = tileProps(B, t, Math.random); for (const p of mine) { p.grow = 0; props.push(p); } }
+          if (mv) mv.u.aim = Math.atan2(ty - t.y, tx - t.x);
+          if (r.kind !== 'tower') { G.repaint(t.x, t.y); mine = tileProps(B, t, Math.random); for (const p of mine) { p.grow = 0; props.push(p); } }
         },
-        tick(k) { if (r.kind === 'tower') r.unit.grow = k; else for (const p of mine) p.grow = k; },
+        tick(k) {
+          if (r.kind === 'tower') r.unit.grow = k; else for (const p of mine) p.grow = k;
+          if (mv) { const q = Math.min(1, k / 0.5); mv.u.vx = lerp(t.x, tx, q); mv.u.vy = lerp(t.y, ty, q); mv.u.hop = Math.sin(q * Math.PI) * 9; }
+        },
         off() {
+          if (mv) { mv.u.vx = mv.u.x; mv.u.vy = mv.u.y; mv.u.hop = 0; }
           if (r.kind === 'tower') r.unit.grow = 1; else for (const p of mine) { p.grow = 1; p.strip = null; }
           dust(t, 9); snd('pickup'); buzz(0.6, 0.5, 180); fx.shake(0.12);
           pops.push({ x: t.x * TILE + HT, y: t.y * TILE + HT, z: 44, str: (r.kind === 'tower' ? A.units.tower : STRUCTS[r.kind].label) + ' raised', col: A.pale, t: 0 });
@@ -1978,9 +2512,10 @@
       const u = a.u, R = reach(B, u), path = pathFrom(R, a.n), from = u.y * w + u.x;
       seq.push({ dur: 0.3, on() { P.focus = u; } });
       animMove(u, path); settle(B, u, from);
-      if (a.act === 'attack' && a.e && !a.e.dead && inRange(u, u.x, u.y, a.e)) animAttack(u, a.e);
+      if (a.act === 'attack' && a.e && !a.e.dead && canHit(B, u, u.x, u.y, a.e)) animAttack(u, a.e);
       else if (a.act === 'capture') animCapture(u);
-      else if (a.act === 'construct') animConstruct(u, a.kind);
+      else if (a.act === 'construct' && canConstruct(B, u).includes(a.kind)) animConstruct(u, a.kind);
+      else if (a.act === 'repair' && a.e && !a.e.dead && repairTargets(B, u, u.x, u.y).includes(a.e)) animRepair(u, a.e);
       else u.ready = false;
       seq.push({ dur: 0.1 });
     }
@@ -1988,16 +2523,55 @@
     P.turn = function () { };          // the table used to turn; kept so old test scripts still run
 
     /* ---------- the player's hand ---------- */
-    function rangeOf(u) {       // where a unit can stop, and what it could hit from there
+    /* could u, firing from (fx, fy), hit something standing on tile n? An enemy there is put to the real test; an
+       empty tile is judged as if a vehicle stood on it (range with height, hollows, line of fire) */
+    function hitsTile(u, fx, fy, n) {
+      const e = B.occ[n]; if (e && e.team !== u.team) return canHit(B, u, fx, fy, e);
+      const U = UNITS[u.type], x = n % w, y = (n / w) | 0, d = dist(fx, fy, x, y);
+      if (d < U.rmin || d > rmaxAt(B, u, fx, fy)) return false;
+      if (d <= 1 || U.indirect || U.mt === 'air') return true;
+      const ft = B.tiles[fy * w + fx].T;
+      return !(B.tiles[n].T.low && !ft.high) && lineClear(B, fx, fy, x, y, !!ft.high);
+    }
+    function rangeOf(u) {       // where a unit can stop, and what it could really hit from there
       const R = reach(B, u), mv = new Uint8Array(N), atk = new Uint8Array(N), U = UNITS[u.type];
       for (let n = 0; n < N; n++) if (R.cost[n] >= 0 && canStop(B, u, n)) mv[n] = 1;
-      const from = U.indirect ? [u.y * w + u.x] : null;
+      const from = U.indirect ? u.y * w + u.x : -1;
       for (let n = 0; n < N; n++) {
-        if (from ? n !== from[0] : !mv[n]) continue;
-        const x0 = n % w, y0 = (n / w) | 0;
-        for (let dy = -U.rmax; dy <= U.rmax; dy++) for (let dx = -U.rmax; dx <= U.rmax; dx++) { const q = Math.abs(dx) + Math.abs(dy), x = x0 + dx, y = y0 + dy; if (q >= U.rmin && q <= U.rmax && x >= 0 && y >= 0 && x < w && y < h) atk[y * w + x] = 1; }
+        if (from >= 0 ? n !== from : !mv[n]) continue;
+        const x0 = n % w, y0 = (n / w) | 0, rm = rmaxAt(B, u, x0, y0);
+        for (let dy = -rm; dy <= rm; dy++) for (let dx = -rm; dx <= rm; dx++) { const q = Math.abs(dx) + Math.abs(dy), x = x0 + dx, y = y0 + dy; if (q >= U.rmin && q <= rm && x >= 0 && y >= 0 && x < w && y < h && !atk[y * w + x] && hitsTile(u, x0, y0, y * w + x)) atk[y * w + x] = 1; }
       }
       return { u, R, mv, atk };
+    }
+    /* while a move is being chosen: which enemies could be hit from the tile under the cursor, and, with the cursor
+       on an enemy that cannot be attacked, the reason why */
+    function hover() {
+      const s = P.sel; if (!s || P.mode !== 'move') return;
+      const u = s.u, U = UNITS[u.type], n = cur.y * w + cur.x, e = B.occ[n];
+      s.hot = null; s.why = '';
+      if (s.mv[n] && (!U.indirect || n === s.from)) s.hot = targetsFrom(B, u, cur.x, cur.y);
+      else if (e && e.team !== u.team) {
+        if (attackFrom(s, e) >= 0) s.hot = [e];
+        else s.why = blockedWhy(s, e);
+      }
+    }
+    /* the enemy e is near enough to shoot at from somewhere the unit can stop, yet cannot be hit: the rule in the way */
+    function blockedWhy(s, e) {
+      const u = s.u, U = UNITS[u.type], rm = U.rmax + 1;
+      if (!DMG[u.type][e.type]) return whyNot(B, u, u.x, u.y, e);
+      for (let dy = -rm; dy <= rm; dy++) for (let dx = -rm; dx <= rm; dx++) {
+        const x = e.x + dx, y = e.y + dy; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const n = y * w + x; if (U.indirect ? n !== s.from : !s.mv[n]) continue;
+        const q = whyNot(B, u, x, y, e); if (q && q !== 'Out of range') return q;
+      }
+      return U.indirect && dist(u.x, u.y, e.x, e.y) < U.rmin ? 'Too close for a field gun' : 'Out of reach';
+    }
+    /* for a unit that stays where it is: the first enemy within range that cannot be hit, and why */
+    function nearMiss(u, skip) {
+      const U = UNITS[u.type], rm = rmaxAt(B, u, u.x, u.y);
+      for (const q of B.units) { if (q.team === u.team || (skip && skip.includes(q))) continue; const d = dist(u.x, u.y, q.x, q.y); if (d < U.rmin || d > rm) continue; const why = whyNot(B, u, u.x, u.y, q); if (why) return ARMY[q.team].units[q.type] + ': ' + why.toLowerCase(); }
+      return '';
     }
     /* can this unit still do something this turn? A gun tower with nothing in range cannot */
     const canAct = u => u.ready && (!UNITS[u.type].fixed || targetsFrom(B, u, u.x, u.y).length > 0);
@@ -2005,10 +2579,10 @@
       const s = rangeOf(u); s.from = u.y * w + u.x; s.path = [s.from]; s.face0 = u.face;
       if (UNITS[u.type].fixed) {      // a tower cannot move: straight to its targets
         s.targets = targetsFrom(B, u, u.x, u.y);
-        if (!s.targets.length) { P.insp = s; snd('back'); return say('No target in range'); }
+        if (!s.targets.length) { P.insp = s; snd('back'); return say(nearMiss(u) || 'No target in range'); }
         P.sel = s; P.insp = null; s.direct = true; s.fixed = true; snd('select'); return aimAt(0);
       }
-      P.sel = s; P.insp = null; P.mode = 'move'; snd('select'); updatePath();
+      P.sel = s; P.insp = null; P.mode = 'move'; snd('select'); updatePath(); hover();
     }
     function updatePath() {
       const s = P.sel, n = cur.y * w + cur.x, U = UNITS[s.u.type];
@@ -2022,13 +2596,19 @@
       }
       s.path = pathFrom(s.R, n);
     }
+    /* the tile to attack e from: where the path already ends if that works, else the cheapest good firing position */
     function attackFrom(s, e) {
       const u = s.u, U = UNITS[u.type];
-      if (U.indirect) return inRange(u, u.x, u.y, e) ? s.from : -1;
+      if (U.indirect) return canHit(B, u, u.x, u.y, e) ? s.from : -1;
       const last = s.path[s.path.length - 1];
-      if (s.mv[last] && dist(last % w, (last / w) | 0, e.x, e.y) === 1) return last;
-      let best = -1, bv = 1e9;
-      for (const d of DIRS) { const x = e.x + d[0], y = e.y + d[1]; if (x < 0 || y < 0 || x >= w || y >= h) continue; const n = y * w + x; if (!s.mv[n]) continue; const v = s.R.cost[n] - B.tiles[n].T.cover * 0.6; if (v < bv) { bv = v; best = n; } }
+      if (s.mv[last] && canHit(B, u, last % w, (last / w) | 0, e)) return last;
+      let best = -1, bv = 1e9; const rm = U.rmax + 1;
+      for (let dy = -rm; dy <= rm; dy++) for (let dx = -rm; dx <= rm; dx++) {
+        const x = e.x + dx, y = e.y + dy; if (x < 0 || y < 0 || x >= w || y >= h || Math.abs(dx) + Math.abs(dy) > rm) continue;
+        const n = y * w + x; if (!s.mv[n] || !canHit(B, u, x, y, e)) continue;
+        const T = B.tiles[n].T, v = s.R.cost[n] - coverOf(T, u.type) * 0.6 - (Math.abs(dx) + Math.abs(dy) > 1 ? 2.5 : 0) - (T.high ? 1.5 : 0);
+        if (v < bv) { bv = v; best = n; }
+      }
       return best;
     }
     function go(n, e) {
@@ -2037,25 +2617,27 @@
       animMove(u, path);
       seq.push({ dur: 0, off() { openAction(e); } });
     }
-    const canRaiseHere = u => { const t = B.tiles[u.y * w + u.x]; return RULES.construct && UNITS[u.type].capture && t.t === 'plain' && !t.site; };
     function openAction(e) {
       const s = P.sel, u = s.u, U = UNITS[u.type], moved = u.y * w + u.x !== s.from, t = B.tiles[u.y * w + u.x];
       s.targets = U.indirect && moved ? [] : targetsFrom(B, u, u.x, u.y);
-      s.direct = false;
+      s.direct = false; s.mend = false; s.hot = null; s.why = '';
       if (e && s.targets.includes(e)) { s.direct = true; return aimAt(s.targets.indexOf(e)); }
       const it = [];
       if (s.targets.length) it.push({ id: 'attack', label: 'Attack' });
       if (U.capture && t.T.building && t.owner !== u.team) it.push({ id: 'capture', label: 'Capture' });
+      if (repairTargets(B, u, u.x, u.y).length) it.push({ id: 'repair', label: 'Repair' });
       const lead = it.length;
-      if (canRaiseHere(u)) it.push({ id: 'raise', label: 'Build' });
+      if (constructOptions(B, u).length) it.push({ id: 'raise', label: 'Build' });
       it.push({ id: 'wait', label: 'Wait' });
-      P.mode = 'action'; P.menu = { kind: 'action', items: it, idx: lead ? 0 : it.length - 1, u };
+      // an enemy close enough to shoot at that still cannot be hit: say why
+      const note = U.indirect && moved ? '' : nearMiss(u, s.targets);
+      P.mode = 'action'; P.menu = { kind: 'action', items: it, idx: lead ? 0 : it.length - 1, u, note };
     }
-    function aimAt(i) { const s = P.sel, e = s.targets[i]; s.ti = i; s.fc = forecast(B, s.u, s.u.x, s.u.y, e); P.mode = 'target'; P.menu = null; cur.x = e.x; cur.y = e.y; }
+    function aimAt(i) { const s = P.sel, e = s.targets[i]; s.ti = i; s.fc = s.mend ? null : forecast(B, s.u, s.u.x, s.u.y, e); P.mode = 'target'; P.menu = null; cur.x = e.x; cur.y = e.y; }
     function undoMove() {
       const s = P.sel, u = s.u;
       moveUnit(B, u, s.from % w, (s.from / w) | 0); u.vx = u.x; u.vy = u.y; u.aim = s.face0; u.face = s.face0;
-      P.menu = null; P.mode = 'move'; s.path = [s.from]; cur.x = u.x; cur.y = u.y; snd('back');
+      P.menu = null; P.mode = 'move'; s.path = [s.from]; cur.x = u.x; cur.y = u.y; snd('back'); hover();
     }
     function finishUnit() { const s = P.sel; settle(B, s.u, s.from); P.sel = null; P.menu = null; P.mode = 'idle'; cur.x = s.u.x; cur.y = s.u.y; }
     const scenesLabel = () => 'Battle scenes: ' + (opts.scenes ? 'On' : 'Off');
@@ -2072,16 +2654,18 @@
         P.menu = null; snd('select'); return animBuild(B.turn, it.id, m.tile);
       }
       if (m.kind === 'raise') {
-        if (!canConstruct(B, P.sel.u).includes(it.id)) { snd('back'); return say('Not enough credits'); }
+        const op = constructOptions(B, P.sel.u).find(q => q.kind === it.id);
+        if (!op || !op.ok) { snd('back'); return say(op ? op.why : 'Cannot build here'); }
         const u = P.sel.u; snd('select'); finishUnit(); return animConstruct(u, it.id);
       }
       snd('select');
       if (it.id === 'end') return doEnd();
       if (it.id === 'scenes') { opts.scenes = !opts.scenes; it.label = scenesLabel(); if (o.onOpts) o.onOpts(); return; }
-      if (it.id === 'help') { P.menu = null; P.help = true; return; }
+      if (it.id === 'help') { P.menu = null; P.help = true; HELP_PAGE = 0; return; }
       if (it.id === 'no') { P.menu = null; return; }
       if (it.id === 'attack') return aimAt(0);
-      if (it.id === 'raise') { P.menu = { kind: 'raise', items: STRUCT_ORDER.map(k => ({ id: k })), idx: 0, u: m.u, back: m }; return; }
+      if (it.id === 'repair') { const s = P.sel; s.mend = true; s.targets = repairTargets(B, s.u, s.u.x, s.u.y); return aimAt(0); }
+      if (it.id === 'raise') { P.menu = { kind: 'raise', items: constructOptions(B, m.u).map(q => ({ id: q.kind, ok: q.ok, why: q.why })), idx: 0, u: m.u, back: m }; return; }
       if (it.id === 'capture') { const u = P.sel.u; finishUnit(); return animCapture(u); }
       if (it.id === 'wait') { const u = P.sel.u; finishUnit(); u.ready = false; }
     }
@@ -2093,8 +2677,8 @@
       if (P.mode === 'move') { P.sel = null; P.mode = 'idle'; }
     }
     function input(ctl, dt) {
-      if (P.help) { if (ctl.hit.a || ctl.hit.b) { P.help = false; snd('back'); } return; }
       const nv = nav(ctl, dt);
+      if (P.help) { helpTurn(ctl, nv); if (ctl.hit.a || ctl.hit.b) { P.help = false; snd('back'); } return; }
       if (P.menu) {
         const m = P.menu;
         if (nv.y) { m.idx = (m.idx + nv.y + m.items.length) % m.items.length; snd('tick'); }
@@ -2105,7 +2689,7 @@
       if (P.mode === 'target') {
         const s = P.sel;
         if ((nv.x || nv.y) && s.targets.length > 1) { aimAt((s.ti + (nv.x > 0 || nv.y > 0 ? 1 : s.targets.length - 1)) % s.targets.length); snd('tick'); }
-        if (ctl.hit.a) { const u = s.u, e = s.targets[s.ti]; finishUnit(); snd('select'); animAttack(u, e); }
+        if (ctl.hit.a) { const u = s.u, e = s.targets[s.ti], mend = s.mend; finishUnit(); snd('select'); if (mend) animRepair(u, e); else animAttack(u, e); }
         else if (ctl.hit.b) {
           if (s.fixed) { P.sel = null; P.mode = 'idle'; cur.x = s.u.x; cur.y = s.u.y; snd('back'); }
           else if (s.direct) undoMove(); else { cur.x = s.u.x; cur.y = s.u.y; openAction(null); snd('back'); }
@@ -2114,7 +2698,7 @@
       }
       if (nv.x || nv.y) {
         const nx = clamp(cur.x + nv.x, 0, w - 1), ny = clamp(cur.y + nv.y, 0, h - 1);
-        if (nx !== cur.x || ny !== cur.y) { cur.x = nx; cur.y = ny; snd('tick'); if (P.mode === 'move') updatePath(); }
+        if (nx !== cur.x || ny !== cur.y) { cur.x = nx; cur.y = ny; snd('tick'); if (P.mode === 'move') { updatePath(); hover(); } }
       }
       const n = cur.y * w + cur.x, occ = B.occ[n], t = B.tiles[n];
       if (ctl.hit.x || ctl.hit.rb) cycle(1);
@@ -2123,13 +2707,13 @@
       else if (ctl.hit.a) {
         if (P.mode === 'move') {
           const s = P.sel, u = s.u;
-          if (occ && occ.team !== u.team) { const from = attackFrom(s, occ); if (from < 0) { snd('back'); say('Out of reach'); } else go(from, occ); }
+          if (occ && occ.team !== u.team) { const from = attackFrom(s, occ); if (from < 0) { hover(); snd('back'); say(s.why || 'Out of reach'); } else go(from, occ); }
           else if (s.mv[n]) go(n, null);
           else if (occ && occ.team === u.team && occ.ready) select(occ);
           else { snd('back'); say(occ ? 'That tile is taken' : 'Too far'); }
         } else if (occ && occ.team === B.turn) { if (occ.ready) select(occ); else openField(); }
         else if (occ) { P.insp = P.insp && P.insp.u === occ ? null : rangeOf(occ); snd('select'); }
-        else if (t.T.builds && t.owner === B.turn) { P.menu = { kind: 'build', items: ORDER.map(k => ({ id: k })), idx: 0, tile: t }; snd('select'); }
+        else if (t.T.builds && t.owner === B.turn) { P.menu = { kind: 'build', items: t.T.builds.map(k => ({ id: k })), idx: 0, tile: t }; snd('select'); }
         else openField();
       } else if (ctl.hit.b) {
         if (P.mode === 'move') { cur.x = P.sel.u.x; cur.y = P.sel.u.y; P.sel = null; P.mode = 'idle'; snd('back'); }
@@ -2139,7 +2723,7 @@
 
     /* ---------- per-frame ---------- */
     P.update = function (dt, ctl) {
-      P.t += dt; if (P.noteT > 0) P.noteT -= dt;
+      P.t += dt; CLOCK = P.t; if (P.noteT > 0) P.noteT -= dt;
       const quick = (ctl && ctl.rt > 0.4) || P.fast ? 4 : 1;
       if (P.bs && ctl && (ctl.hit.a || ctl.hit.b)) skipBattle();
       runSeq(dt * quick);
@@ -2151,12 +2735,14 @@
       }
       // units ease towards where the rules say they are facing and standing
       for (let g = 0; g < 2; g++) for (const u of g ? ghosts : B.units) {
+        const f0 = u.face;
         if (u.aim !== undefined && u.aim !== null) u.face = turnTo(u.face, u.aim, dt * 11 * quick);
+        if (u.type === 'fighter') { let df = u.face - f0; df -= Math.round(df / TAU) * TAU; u.bank = damp(u.bank || 0, clamp(df / Math.max(dt, 1e-3) * 0.09, -0.42, 0.42), df ? 14 : 4, dt); }      // fighters roll into their turns
         u.tf = turnTo(u.tf, u.taim !== undefined && u.taim !== null ? u.taim : u.face, dt * 9 * quick);
         u.rec = Math.max(0, u.rec - dt * 18);
         if (u.hurt > 0) u.hurt -= dt;
-        const t = B.tiles[clamp(Math.round(u.vy), 0, h - 1) * w + clamp(Math.round(u.vx), 0, w - 1)];
-        u.lz = damp(u.lz, liftOf(t), 12, dt); u.bo = damp(u.bo, t.T.building ? 1 : 0, 12, dt);
+        const t = B.tiles[clamp(Math.round(u.vy), 0, h - 1) * w + clamp(Math.round(u.vx), 0, w - 1)], air = isAir(u);
+        u.lz = damp(u.lz, standZ(u), air ? 5 : 12, dt); u.bo = damp(u.bo, t.T.building && !air ? 1 : 0, 12, dt);
       }
       for (const t of B.tiles) if (t.flash > 0) t.flash = Math.max(0, t.flash - dt * 2);
       cur.vx = damp(cur.vx, cur.x, 22, dt); cur.vy = damp(cur.vy, cur.y, 22, dt);
@@ -2237,8 +2823,11 @@
         }
         if (s && P.mode === 'target') {
           if (s.fixed) tileSet(c, s.atk, 'rgba(226,70,54,0.12)', 'rgba(255,128,100,0.6)');
-          const only = new Uint8Array(N); for (const e of s.targets) only[e.y * w + e.x] = 1; tileSet(c, only, 'rgba(226,70,54,' + (0.25 + pulse * 0.15) + ')', 'rgba(255,140,110,0.95)');
+          const only = new Uint8Array(N); for (const e of s.targets) only[e.y * w + e.x] = 1;
+          if (s.mend) tileSet(c, only, 'rgba(110,200,120,' + (0.25 + pulse * 0.15) + ')', 'rgba(190,240,170,0.95)'); else tileSet(c, only, 'rgba(226,70,54,' + (0.25 + pulse * 0.15) + ')', 'rgba(255,140,110,0.95)');
         }
+        // what could really be hit from the tile the cursor is on
+        if (s && P.mode === 'move' && s.hot) for (const e of s.hot) brackets(c, e.x * TILE, e.y * TILE, -3 + pulse * 2, '#ff8e6e', 10);
       }
       // capture rings on the ground
       for (const t of B.tiles) {
@@ -2250,13 +2839,14 @@
       // whoever the computer is moving, so the eye can follow its turn
       if (P.hudOn && !human() && P.focus && !P.focus.dead && !P.banner && !P.bs) brackets(c, P.focus.vx * TILE, P.focus.vy * TILE, 1.2, ARMY[B.turn].pale, 9);
       // cursor brackets
-      if (P.hudOn && human() && P.started && !B.over && !P.menu) brackets(c, cur.vx * TILE, cur.vy * TILE, 1.2 + Math.sin(P.t * 5) * 1.2, P.mode === 'target' ? '#ff9a7a' : '#fff2c4', 14);
+      if (P.hudOn && human() && P.started && !B.over && !P.menu) brackets(c, cur.vx * TILE, cur.vy * TILE, 1.2 + Math.sin(P.t * 5) * 1.2, P.mode === 'target' ? (P.sel && P.sel.mend ? '#b4f0a4' : '#ff9a7a') : '#fff2c4', 14);
       c.restore();
     }
     function drawUnit(c, u, x, y) {
       const m = unitModel(u.team, u.type), V = u.dim && !u.dead ? VAR.d : VAR.n, a = u.face, ta = u.tf;
-      y -= u.lz * S;
+      y -= Math.round(u.lz + (u.hop || 0) + (isAir(u) && u.grow >= 1 ? Math.sin(P.t * 2.2 + u.id * 1.3) * 1.4 : 0)) * S;
       if (u.ready && u.team === B.turn && human() && !seq.length && P.started && canAct(u)) y -= Math.sin(P.t * 4.5 + u.id * 1.7) > 0.3 ? 2 : 0;
+      const rx = x, ry = y;
       if (u.grow < 1) {      // assembled slice by slice, each one dropping into place
         for (const M of m.tur ? [m.hull, m.tur] : [m.hull]) {
           const isT = M === m.tur, k = yawFrame(isT ? ta : a), key = isT ? 'st' : 'sh';
@@ -2267,8 +2857,11 @@
         }
         return;
       }
+      const roll = u.bank && Math.abs(u.bank) > 0.03 ? u.bank : 0;      // a banking fighter: the wing inside the turn dips
+      if (roll) { c.save(); c.translate(Math.round(x), Math.round(y)); c.transform(1, -roll * Math.sin(a), 0, 1 + roll * Math.cos(a) / SQ, 0, 0); x = 0; y = 0; }
       blitUnit(c, m, V, a, ta, x, y, S, u.rec);
       if (u.hurt > 0) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = Math.min(1, u.hurt * 4) * 0.55; blitUnit(c, m, VAR.n, a, ta, x, y, S, u.rec); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; }
+      if (roll) { c.restore(); x = rx; y = ry; }
       const st = strength(u.shp);
       if (st < 10 && !u.dead && P.hudOn) {
         const bx = Math.round(x + 18), by = Math.round(y - 2);
@@ -2284,7 +2877,7 @@
     function drawProp(c, p, x, y) {
       const k = yawFrame(p.a), M = p.m.hull, V = p.V || (p.bld ? ownVar(p.t.owner) : VAR.n);
       if (p.grow !== undefined && p.grow < 1) { if (!p.strip) p.strip = sliceStrip(M, V, k); drawGrowing(c, M, p.strip, x, y, S, p.grow, 0, 1); return; }
-      if (p.t.t === 'woods' && B.occ[p.t.n]) { const u = B.occ[p.t.n]; proj(ux(u), uy(u)); if (y > PY - 6 && Math.abs(x - PX) < 76) c.globalAlpha = 0.38; }
+      if (p.t.t === 'woods' && B.occ[p.t.n] && !isAir(B.occ[p.t.n])) { const u = B.occ[p.t.n]; proj(ux(u), uy(u)); if (y > PY - 6 && Math.abs(x - PX) < 76) c.globalAlpha = 0.38; }
       blit(c, M, V, k, x, y, S);
       c.globalAlpha = 1;
       const team = p.flag !== undefined ? p.flag : p.bld ? p.t.owner : -1;
@@ -2307,13 +2900,14 @@
       let n = 0;
       const put = (key, kind, ref, x, y) => { let it = pool[n]; if (!it) it = pool[n] = { key: 0, kind: 0, ref: null, x: 0, y: 0 }; it.key = key; it.kind = kind; it.ref = ref; it.x = x; it.y = y; n++; };
       for (const p of props) { proj(p.x, p.y); const y = PY - (p.bld ? 8 : 0); put(y + p.bias, 0, p, PX, y); }
-      for (let g = 0; g < 2; g++) for (const u of g ? ghosts : B.units) { proj(ux(u), uy(u)); const y = PY + u.bo * 18; put(y + 1, 1, u, PX, y); }
+      // aircraft fly over everything on the table: they sort after all that stands on the ground, far to near
+      for (let g = 0; g < 2; g++) for (const u of g ? ghosts : B.units) { proj(ux(u), uy(u)); const y = PY + u.bo * 18; put(y + 1 + (isAir(u) ? 1e5 : 0), 1, u, PX, y); }
       items.length = 0; for (let i = 0; i < n; i++) items.push(pool[i]);
       items.sort((a, b) => a.key - b.key);
       c.save(); c.beginPath(); c.rect(BX, BY - 4, G.gw * S, G.gh * S + 8); c.clip();      // shadows stay on the board
       for (const it of items) {
         if (it.kind === 0) { if (it.ref.grow === undefined || it.ref.grow >= 1) blitShadow(c, it.ref.m.hull, yawFrame(it.ref.a), it.x, it.y, S); }
-        else { const u = it.ref; if (u.grow >= 1) blitUnitShadow(c, unitModel(u.team, u.type), u.face, u.tf, it.x, it.y - u.lz * S, S); }
+        else { const u = it.ref; if (u.grow < 1) continue; if (isAir(u)) blitUnitShadow(c, unitModel(u.team, u.type), u.face, u.tf, it.x, it.y, S, u.lz); else blitUnitShadow(c, unitModel(u.team, u.type), u.face, u.tf, it.x, it.y - u.lz * S, S); }
       }
       c.restore();
       for (const it of items) { if (it.kind === 0) drawProp(c, it.ref, it.x, it.y); else drawUnit(c, it.ref, it.x, it.y); }
@@ -2322,8 +2916,8 @@
       // a marker floating over the cursor's tile, so it is never lost behind a building
       if (P.hudOn && human() && P.started && !B.over && !seq.length && !P.menu) {
         proj(cur.vx * TILE + HT, cur.vy * TILE + HT);
-        const t = B.tiles[cur.y * w + cur.x], u = B.occ[cur.y * w + cur.x], top = u ? unitModel(u.team, u.type).top + liftOf(t) : t.T.hq ? TOPS.hq : TOPS[t.t] || (t.site ? 24 : 4);
-        const X = Math.round(PX), Y = Math.max(BY - 30, Math.round(PY + (u && t.T.building ? 18 : 0) - (top + 8) * S - Math.abs(Math.sin(P.t * 4)) * 8));
+        const t = B.tiles[cur.y * w + cur.x], u = B.occ[cur.y * w + cur.x], top = u ? unitModel(u.team, u.type).top + Math.max(0, u.lz) : t.T.hq ? TOPS.hq : TOPS[t.t] || (t.site ? 24 : 4);
+        const X = Math.round(PX), Y = Math.max(BY - 30, Math.round(PY + (u && t.T.building && !isAir(u) ? 18 : 0) - (top + 8) * S - Math.abs(Math.sin(P.t * 4)) * 8));
         c.fillStyle = 'rgba(30,18,22,0.95)'; c.beginPath(); c.moveTo(X - 15, Y - 19); c.lineTo(X + 15, Y - 19); c.lineTo(X, Y + 3); c.closePath(); c.fill();
         c.fillStyle = P.mode === 'target' ? '#ff9a7a' : '#fff2c4'; c.beginPath(); c.moveTo(X - 10, Y - 16); c.lineTo(X + 10, Y - 16); c.lineTo(X, Y - 2); c.closePath(); c.fill();
       }
@@ -2352,10 +2946,12 @@
         for (const p of sd.props) it.push(p);
         for (const m of sd.models) if (m.alive) it.push(m);
         it.sort((p, q) => (p.y + (p.bias || 0) / 3) - (q.y + (q.bias || 0) / 3));
-        for (const p of it) { pj(BV, p.x, p.y); if (p.alive) blitUnitShadow(c, p.m, p.face, p.tf, PX, PY, 4); else blitShadow(c, p.m.hull, yawFrame(p.a), PX, PY, 4); }
+        if (!sd.air) for (const p of it) { pj(BV, p.x, p.y); if (p.alive) blitUnitShadow(c, p.m, p.face, p.tf, PX, PY - p.z * 4, 4); else blitShadow(c, p.m.hull, yawFrame(p.a), PX, PY, 4); }
         for (const p of it) {
           pj(BV, p.x, p.y);
           if (!p.alive) { blit(c, p.m.hull, p.V, yawFrame(p.a), PX, PY, 4); continue; }
+          PY -= (p.z + (sd.air ? Math.round(Math.sin(bs.t * 2.4 + p.i * 1.9) * 1.5) : 0)) * 4;
+          if (p.dv !== undefined) { const dk = (bs.t - p.dv) / 0.75; if (dk > 0 && dk < 1) { const ds = Math.sin(dk * Math.PI); PX += Math.round((side ? -1 : 1) * ds * 24) * 4; PY += Math.round(ds * 9) * 4; } }
           const jx = p.hurt > 0 ? Math.round(Math.sin(bs.t * 90 + p.i) * 3) : 0;
           blitUnit(c, p.m, VAR.n, p.face, p.tf, PX + jx, PY, 4, p.rec);
           if (p.hurt > 0) { c.globalCompositeOperation = 'lighter'; c.globalAlpha = Math.min(1, p.hurt * 4) * 0.6; blitUnit(c, p.m, VAR.n, p.face, p.tf, PX + jx, PY, 4, p.rec); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; }
@@ -2366,9 +2962,9 @@
         c.fillStyle = 'rgba(16,12,18,0.86)'; c.fillRect(0, 150, W, 88); c.fillStyle = A.col; c.fillRect(0, 150, W, 6); c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(0, 238, W, 4);
         const U = sd.U, tx = side ? 1850 : 70, al = side ? 'right' : 'left', sx = side ? 1040 : 840, st = sd.show <= 0 ? 0 : strength(sd.show), st0 = strength(sd.hp0);
         gfx.text(c, A.units[sd.u.type], tx, 186, 34, A.pale, al, 'ui', 700);
-        gfx.text(c, sd.role + '  \u00b7  ' + U.label + '  \u00b7  ' + (sd.t.T.building ? (sd.t.owner < 0 ? 'Neutral ' : ARMY[sd.t.owner].short + ' ') : '') + sd.t.T.name, tx, 220, 21, '#d6cbb9', al, 'ui', 500);
+        gfx.text(c, sd.role + '  \u00b7  ' + U.label + '  \u00b7  ' + (sd.air ? 'In the air' : (sd.t.T.building ? (sd.t.owner < 0 ? 'Neutral ' : ARMY[sd.t.owner].short + ' ') : '') + sd.t.T.name), tx, 220, 21, '#d6cbb9', al, 'ui', 500);
         const cvx = side ? 1300 : 520;
-        gfx.text(c, 'Cover', cvx, 186, 21, '#cfc3b0', 'left', 'ui', 500); pips(c, cvx + 70, 186, sd.t.T.cover, 4, '#b9d98a');
+        gfx.text(c, sd.air ? 'No cover' : 'Cover', cvx, 186, 21, '#cfc3b0', 'left', 'ui', 500); if (!sd.air) pips(c, cvx + 70, 186, coverOf(sd.t.T, sd.u.type), 4, '#b9d98a');
         const bw = 92, bh = 64, by = 164 - sd.bump * 4;
         c.fillStyle = 'rgba(22,16,22,0.95)'; c.fillRect(sx - 3, by - 3, bw + 6, bh + 6); c.fillStyle = sd.bump > 0.4 ? '#f4ead8' : A.deep; c.fillRect(sx, by, bw, bh); c.fillStyle = A.col; c.fillRect(sx, by, bw, 5);
         gfx.text(c, String(st), sx + bw / 2, by + 37, 46, sd.bump > 0.4 ? '#2a1c1c' : '#fff', 'center', 'ui', 700);
@@ -2418,11 +3014,12 @@
         if (m.kind === 'build') drawBuild(c, m);
         else if (m.kind === 'raise') drawRaise(c, m);
         else {
-          let x2, y; const mw2 = m.kind === 'confirm' ? 380 : m.kind === 'field' ? 340 : 270, mh2 = m.items.length * 56 + 24 + (m.note ? 44 : 0);
+          c.font = '700 22px ' + gfx.FONT_UI;
+          let x2, y; const mw2 = m.kind === 'confirm' ? 380 : m.kind === 'field' ? 340 : Math.max(270, m.note ? c.measureText(m.note).width + 48 : 0), mh2 = m.items.length * 56 + 24 + (m.note ? 44 : 0);
           if (m.kind === 'action') { proj(ux(m.u), uy(m.u)); x2 = PX + 76; y = PY - 60 - mh2 / 2; if (x2 + mw2 > W - 30) x2 = PX - 76 - mw2; } else { x2 = W / 2 - mw2 / 2; y = H / 2 - mh2 / 2 - 40; }
           x2 = clamp(x2, 30, W - mw2 - 30); y = clamp(y, BY + 10, H - mh2 - 90);
           panel(c, x2, y, mw2, mh2, 0.93);
-          if (m.note) gfx.text(c, m.note, x2 + mw2 / 2, y + 34, 24, '#ffd9a0', 'center', 'ui', 700);
+          if (m.note) gfx.text(c, m.note, x2 + mw2 / 2, y + 34, m.kind === 'action' ? 22 : 24, '#ffd9a0', 'center', 'ui', 700);
           m.items.forEach((it, i) => {
             const yy = y + 12 + (m.note ? 44 : 0) + i * 56, on = i === m.idx;
             if (on) { rr(c, x2 + 10, yy, mw2 - 20, 52, 9); c.fillStyle = rgba(A.col, 0.3); c.fill(); c.strokeStyle = A.pale; c.lineWidth = 2; c.stroke(); }
@@ -2431,6 +3028,11 @@
         }
       }
       if (P.mode === 'target' && P.sel && !P.bs) drawForecast(c);
+      if (P.mode === 'move' && P.sel && P.sel.why && me && !P.menu) {      // why the enemy under the cursor cannot be attacked
+        proj(cur.vx * TILE + HT, cur.vy * TILE + HT);
+        c.font = '700 22px ' + gfx.FONT_UI; const tw = c.measureText(P.sel.why).width + 40, x0 = clamp(PX - tw / 2, 30, W - tw - 30), y0 = clamp(PY + 58, BY + 10, H - 150);
+        panel(c, x0, y0, tw, 44, 0.92, 10); gfx.text(c, P.sel.why, x0 + tw / 2, y0 + 23, 22, '#ffb7a6', 'center', 'ui', 700);
+      }
       // turn banner
       if (P.banner) {
         const b = P.banner, R = ARMY[b.team], k = b.k, a = clamp(Math.min(k * 6, (1 - k) * 5), 0, 1), slide = (1 - Math.min(1, k * 5)) * 120;
@@ -2441,59 +3043,75 @@
         gfx.text(c, b.team === 0 && me ? 'Your orders' : P.auto[b.team] && !P.auto[1 - b.team] ? 'The enemy is moving' : '', W / 2, 586, 24, '#cfc3b0', 'center', 'ui', 500);
         c.globalAlpha = 1;
       }
-      if (P.noteT > 0) { c.globalAlpha = clamp(P.noteT * 3, 0, 1); panel(c, W / 2 - 220, BY + 20, 440, 56, 0.9); gfx.text(c, P.note, W / 2, BY + 49, 26, '#ffd9a0', 'center', 'ui', 700); c.globalAlpha = 1; }
+      if (P.noteT > 0) { c.font = '700 26px ' + gfx.FONT_UI; const nw = Math.max(440, c.measureText(P.note).width + 60); c.globalAlpha = clamp(P.noteT * 3, 0, 1); panel(c, W / 2 - nw / 2, BY + 20, nw, 56, 0.9); gfx.text(c, P.note, W / 2, BY + 49, 26, '#ffd9a0', 'center', 'ui', 700); c.globalAlpha = 1; }
       // prompts
       const Y0 = H - 34;
       if (P.help || P.bs) return;
       if (!me) hints(c, W / 2, Y0, [['RT', 'Hold to fast-forward']], 'center');
       else if (P.menu) hints(c, W / 2, Y0, [['A', 'Choose'], ['B', 'Back']], 'center');
-      else if (P.mode === 'target') hints(c, W / 2, Y0, [['A', 'Fire'], ['B', 'Back'], ['LS', 'Other targets']], 'center');
+      else if (P.mode === 'target') hints(c, W / 2, Y0, P.sel && P.sel.mend ? [['A', 'Repair'], ['B', 'Back'], ['LS', 'Other units']] : [['A', 'Fire'], ['B', 'Back'], ['LS', 'Other targets']], 'center');
       else if (P.mode === 'move') hints(c, W / 2, Y0, [['A', 'Move here'], ['B', 'Cancel']], 'center');
       else hints(c, W / 2, Y0, [['A', 'Select'], ['LB', 'Previous unit'], ['RB', 'Next unit'], ['Y', 'End turn'], ['RT', 'Faster']], 'center');
     }
     function pips(c, x, y, n, of, col) { const st = of > 5 ? 17 : 20; for (let i = 0; i < of; i++) { c.fillStyle = i < n ? col : 'rgba(255,255,255,0.14)'; c.fillRect(x + i * st, y - 8, st - 5, 16); } }
+    const TAGS = [['high', 'High ground: +1 range, fires over woods and buildings', '#ffe2a0'], ['low', 'Hollow: safe from distant direct fire', '#a8d8e6'], ['hide', 'Hides troops on foot', '#b9e6a0'], ['blocks', 'Blocks line of fire', '#f0b090']];
     function drawInfo(c) {
-      const n = cur.y * w + cur.x, u = B.occ[n], t = B.tiles[n];
+      const n = cur.y * w + cur.x, u = B.occ[n], t = B.tiles[n], tags = TAGS.filter(q => t.T[q[0]]);
       proj(cur.vx * TILE + HT, cur.vy * TILE + HT);
-      const left = !(PX < 740 && PY > 560), pw = 640, ph = (u ? 292 : 150) + (t.site ? 64 : 0), x = left ? BX + 10 : W - BX - 10 - pw, y = BY + G.gh * S - 10 - ph;
+      const pw = 640, ph = (u ? 292 : 150) + tags.length * 28 + (tags.length ? 4 : 0) + (t.site ? 64 : 0), left = !(PX < 740 && PY > BY + G.gh * S - ph - 110), x = left ? BX + 10 : W - BX - 10 - pw, y = BY + G.gh * S - 10 - ph;
       panel(c, x, y, pw, ph);
       let ty = y + 34;
       if (u) {
-        const U = UNITS[u.type], R = ARMY[u.team], m = unitModel(u.team, u.type);
+        const U = UNITS[u.type], R = ARMY[u.team], m = unitModel(u.team, u.type), rm = rmaxAt(B, u, u.x, u.y);
         rr(c, x + 16, y + 16, 150, 150, 10); c.fillStyle = 'rgba(64,74,44,0.9)'; c.fill(); c.strokeStyle = rgba(R.col, 0.8); c.lineWidth = 2; c.stroke();
-        c.save(); rr(c, x + 17, y + 17, 148, 148, 9); c.clip(); c.imageSmoothingEnabled = false; blitUnit(c, m, VAR.n, P.t * 0.7, U.fixed ? P.t * 0.7 : P.t * 0.7, x + 91, y + 112 + (m.top > 26 ? 18 : 0), 3, 0); c.restore();
+        c.save(); rr(c, x + 17, y + 17, 148, 148, 9); c.clip(); c.imageSmoothingEnabled = false; blitUnit(c, m, VAR.n, P.t * 0.7, P.t * 0.7, x + 91, y + 112 + (m.top > 26 ? 18 : 0), 3, 0); c.restore();
         const tx = x + 184;
         gfx.text(c, R.units[u.type], tx, ty, 28, R.pale, 'left', 'ui', 700);
         gfx.text(c, U.label + '  \u00b7  ' + R.short, tx, ty + 34, 21, '#cfc3b0', 'left', 'ui', 500);
         gfx.text(c, 'Strength', tx, ty + 70, 21, '#e9dfcf', 'left', 'ui', 500); pips(c, tx + 92, ty + 70, strength(u.hp), 10, R.col);
-        gfx.text(c, (U.fixed ? 'Fixed gun' : MOVES[U.mt] + ', move ' + U.move) + (U.rmax > 1 ? ', range ' + U.rmin + '-' + U.rmax : ''), tx, ty + 104, 21, '#e9dfcf', 'left', 'ui', 500);
+        gfx.text(c, (U.fixed ? 'Fixed gun' : MOVES[U.mt] + ', move ' + U.move) + (rm > 1 ? ', range ' + U.rmin + '-' + rm + (rm > U.rmax ? ' from this height' : rm < U.rmax ? ' from this hollow' : '') : ''), tx, ty + 104, 21, rm > U.rmax ? '#ffe2a0' : '#e9dfcf', 'left', 'ui', 500);
         const mu = matchups(u.type);
         gfx.text(c, 'Beats ' + mu.beats, tx, ty + 136, 21, '#b9e6a0', 'left', 'ui', 500);
         gfx.text(c, 'Loses to ' + mu.fears, tx, ty + 166, 21, '#f0a090', 'left', 'ui', 500);
         ty = y + 226;
       }
-      const own = t.T.building ? (t.owner < 0 ? 'Neutral ' : ARMY[t.owner].short + ' ') : '';
+      const own = t.T.building ? (t.owner < 0 ? 'Neutral ' : ARMY[t.owner].short + ' ') : '', air = u && isAir(u), foot = u && UNITS[u.type].mt === 'foot';
       gfx.text(c, own + t.T.name, x + 22, ty, 26, '#fff3d6', 'left', 'ui', 700);
-      gfx.text(c, 'Cover', x + 22, ty + 38, 21, '#cfc3b0', 'left', 'ui', 500); pips(c, x + 92, ty + 38, t.T.cover, 4, '#b9d98a');
+      // cover, for troops on foot and for vehicles; the row that counts for the unit standing here is the bright one
+      gfx.text(c, 'Cover', x + 22, ty + 38, 21, '#cfc3b0', 'left', 'ui', 500);
+      gfx.text(c, 'troops', x + 92, ty + 38, 19, !u || foot ? '#e9dfcf' : '#8f877c', 'left', 'ui', 500); pips(c, x + 156, ty + 38, t.T.cover, 4, !u || foot ? '#b9d98a' : '#73835c');
+      gfx.text(c, 'vehicles', x + 252, ty + 38, 19, !u || (!foot && !air) ? '#e9dfcf' : '#8f877c', 'left', 'ui', 500); pips(c, x + 334, ty + 38, t.T.coverV, 4, !u || (!foot && !air) ? '#b9d98a' : '#73835c');
+      if (air) gfx.text(c, 'none in the air', x + 430, ty + 38, 19, '#e9dfcf', 'left', 'ui', 500);
       const cs = ['foot', 'wheels', 'tracks'].map(k => MOVES[k].replace('On foot', 'Foot') + ' ' + (t.T.cost[k] || '\u2013')).join('  ');
-      if (!u) gfx.text(c, t.T.building && t.cap < RULES.capture ? 'Being captured: ' + (RULES.capture - t.cap) + ' of ' + RULES.capture : t.T.building ? 'Pays ' + t.T.income + ' cr a day' + (t.T.repair ? ', repairs units' : t.T.builds ? ', builds units' : '') : 'Move cost:  ' + cs, x + 22, ty + 76, 21, '#e9dfcf', 'left', 'ui', 500);
+      const does = t.T.builds ? 'Builds ' + t.T.builds.map(k => PLURAL[k].toLowerCase()).join(', ') + (t.T.repairAir ? '; repairs aircraft' : '') : 'Pays ' + t.T.income + ' cr a day' + (t.T.repair ? ', repairs ground units' : '');
+      if (!u) gfx.text(c, t.T.building && t.cap < RULES.capture ? 'Being captured: ' + (RULES.capture - t.cap) + ' of ' + RULES.capture : t.T.building ? does : 'Move cost:  ' + cs, x + 22, ty + 76, 21, '#e9dfcf', 'left', 'ui', 500);
       else gfx.text(c, t.T.building && t.cap < RULES.capture ? 'Capture ' + (RULES.capture - t.cap) + ' of ' + RULES.capture : '', x + pw - 22, ty + 38, 21, '#ffd9a0', 'right', 'ui', 700);
-      if (t.site) wrap(c, STRUCTS[t.site.kind].label + ' under construction: stands at the start of ' + (t.site.team === 0 && !P.auto[0] ? 'your' : ARMY[t.site.team].short + "'s") + ' next turn if the squad is still here.', x + 22, y + ph - 60, pw - 44, 27, 21, '#ffd9a0', 700);
+      tags.forEach((q, i) => { const yy = ty + (u ? 74 : 112) + i * 28; c.fillStyle = q[2]; c.fillRect(x + 22, yy - 6, 10, 10); gfx.text(c, q[1], x + 42, yy, 20, q[2], 'left', 'ui', 500); });
+      if (t.site) wrap(c, STRUCTS[t.site.kind].label + ' under construction: stands at the start of ' + (t.site.team === 0 && !P.auto[0] ? 'your' : ARMY[t.site.team].short + "'s") + ' next turn if the engineers are still here.', x + 22, y + ph - 60, pw - 44, 27, 21, '#ffd9a0', 700);
     }
     function drawForecast(c) {
       const s = P.sel, e = s.targets[s.ti], u = s.u, f = s.fc;
       proj(ux(e), uy(e));
-      const pw = 380, ph = 190; let x = PX + 84, y = PY - ph - 40;
+      const pw = 380, ph = s.mend ? 132 : 190; let x = PX + 84, y = PY - ph - 40;
       if (x + pw > W - 30) x = PX - 84 - pw; x = clamp(x, 30, W - pw - 30); y = clamp(y, BY + 10, H - ph - 100);
       panel(c, x, y, pw, ph, 0.94);
+      if (s.mend) {
+        const st = strength(e.hp), to = Math.min(10, st + RULES.repair);
+        gfx.text(c, 'REPAIR', x + 22, y + 30, 21, '#a8e6a0', 'left', 'ui', 700);
+        gfx.text(c, ARMY[e.team].units[e.type], x + 22, y + 70, 24, ARMY[e.team].pale, 'left', 'ui', 700);
+        gfx.text(c, 'Strength ' + st + '  \u2192  ' + to, x + 22, y + 104, 24, '#e9dfcf', 'left', 'ui', 500);
+        return;
+      }
       gfx.text(c, 'ATTACK FORECAST', x + 22, y + 30, 21, '#ffcf8a', 'left', 'ui', 700);
+      const at = B.tiles[u.y * w + u.x].T, dt = B.tiles[e.y * w + e.x].T;
+      if (at.high && !dt.high && !isAir(u) && !isAir(e)) gfx.text(c, 'firing down +10%', x + pw - 22, y + 30, 19, '#ffe2a0', 'right', 'ui', 700);
       gfx.text(c, 'You deal', x + 22, y + 76, 24, '#e9dfcf', 'left', 'ui', 500);
       gfx.text(c, (f.deal / 10).toFixed(1), x + pw - 150, y + 76, 36, f.deal >= e.hp ? '#ffe27a' : '#fff', 'right', 'ui', 700);
       gfx.text(c, f.deal >= e.hp ? 'destroyed' : 'of ' + strength(e.hp), x + pw - 138, y + 78, 21, '#cfc3b0', 'left', 'ui', 500);
       gfx.text(c, 'You take', x + 22, y + 124, 24, '#e9dfcf', 'left', 'ui', 500);
       gfx.text(c, (f.take / 10).toFixed(1), x + pw - 150, y + 124, 36, f.take > 0 ? '#ff9a7a' : '#a8e6a0', 'right', 'ui', 700);
       gfx.text(c, f.take > 0 ? 'of ' + strength(u.hp) : 'no return fire', x + pw - 138, y + 126, 21, '#cfc3b0', 'left', 'ui', 500);
-      gfx.text(c, ARMY[e.team].units[e.type] + ' in ' + B.tiles[e.y * w + e.x].T.name.toLowerCase(), x + 22, y + 164, 21, ARMY[e.team].pale, 'left', 'ui', 500);
+      gfx.text(c, ARMY[e.team].units[e.type] + (isAir(e) ? ' in the air' : ' in ' + dt.name.toLowerCase()), x + 22, y + 164, 21, ARMY[e.team].pale, 'left', 'ui', 500);
     }
     /* a big turning model in a framed window */
     function showcase(c, x, y, pw, ph, R, draw) {
@@ -2504,7 +3122,7 @@
       const team = B.turn, R = ARMY[team], x = 330, y = 200, pw = 1260, ph = 640, funds = B.funds[team];
       c.fillStyle = 'rgba(10,8,14,0.45)'; c.fillRect(0, 0, W, H);
       panel(c, x, y, pw, ph, 0.95, 20);
-      gfx.text(c, 'FACTORY', x + 40, y + 54, 38, '#ffe9bf', 'left', 'display');
+      gfx.text(c, m.tile.T.name.toUpperCase(), x + 40, y + 54, 38, '#ffe9bf', 'left', 'display');
       gfx.text(c, 'Funds ' + funds + ' cr', x + pw - 40, y + 54, 30, '#ffe2a0', 'right', 'ui', 700);
       m.items.forEach((it, i) => {
         const U = UNITS[it.id], yy = y + 104 + i * 98, on = i === m.idx, ok = funds >= U.cost;
@@ -2519,41 +3137,45 @@
       const it = m.items[m.idx], U = UNITS[it.id], px = x + 640, um = unitModel(team, it.id);
       showcase(c, px, y + 104, 580, 300, R, () => { blitUnitShadow(c, um, P.t * 0.6, P.t * 0.6, px + 290, y + 310, 5); blitUnit(c, um, VAR.n, P.t * 0.6, P.t * 0.6, px + 290, y + 310, 5, 0); });
       gfx.text(c, R.units[it.id], px, y + 446, 34, R.pale, 'left', 'ui', 700);
-      gfx.text(c, MOVES[U.mt] + ', move ' + U.move + '   \u00b7   Range ' + (U.rmin === U.rmax ? U.rmin : U.rmin + '-' + U.rmax) + (U.capture ? '   \u00b7   Captures and builds' : ''), px, y + 490, 24, '#e9dfcf', 'left', 'ui', 500);
+      gfx.text(c, MOVES[U.mt] + ', move ' + U.move + '   \u00b7   Range ' + (U.rmin === U.rmax ? U.rmin : U.rmin + '-' + U.rmax) + (U.capture ? '   \u00b7   Captures buildings' : U.build ? '   \u00b7   Builds and repairs' : ''), px, y + 490, 24, '#e9dfcf', 'left', 'ui', 500);
       const mu = matchups(it.id);
-      gfx.text(c, 'Beats ' + mu.beats, px, y + 526, 24, '#b9e6a0', 'left', 'ui', 500);
+      gfx.text(c, 'Beats ' + (mu.beats || 'nothing outright'), px, y + 526, 24, '#b9e6a0', 'left', 'ui', 500);
       gfx.text(c, 'Loses to ' + mu.fears, px, y + 558, 24, '#f0a090', 'left', 'ui', 500);
       wrap(c, U.role, px, y + 594, 570, 30, 22, '#e9dfcf', 500);
     }
-    /* the three structures a squad can raise where it stands */
+    /* what engineers can raise where they stand */
     function structArt(c, kind, team, sx, sy, s, a) {
       if (kind === 'tower') { const um = unitModel(team, 'tower'); blitUnitShadow(c, um, 0, a, sx, sy, s); blitUnit(c, um, VAR.n, 0, a, sx, sy, s, 0); }
-      else if (kind === 'depot') { const M = model('depot').hull; blitShadow(c, M, 0, sx, sy, s); blit(c, M, ownVar(team), 0, sx, sy, s); }
-      else { blitShadow(c, model('redoubt1').hull, 0, sx, sy, s); blit(c, model('redoubt0').hull, VAR.n, 0, sx, sy, s); const um = unitModel(team, 'rifle'); blitUnit(c, um, VAR.n, team ? Math.PI : 0, 0, sx, sy, s, 0); blit(c, model('redoubt1').hull, VAR.n, 0, sx, sy, s); }
+      else if (kind === 'redoubt') { blitShadow(c, model('redoubt1').hull, 0, sx, sy, s); blit(c, model('redoubt0').hull, VAR.n, 0, sx, sy, s); const um = unitModel(team, 'rifle'); blitUnit(c, um, VAR.n, team ? Math.PI : 0, 0, sx, sy, s, 0); blit(c, model('redoubt1').hull, VAR.n, 0, sx, sy, s); }
+      else { const M = model(kind).hull; blitShadow(c, M, 0, sx, sy, s); blit(c, M, ownVar(team), 0, sx, sy, s); }
     }
+    const STRUCT_SUB = { redoubt: 'Earthworks', tower: 'Gun tower', depot: 'Supply yard', barracks: 'Trains troops', factory: 'Builds vehicles', airfield: 'Builds aircraft' };
     function drawRaise(c, m) {
-      const team = B.turn, R = ARMY[team], x = 330, y = 220, pw = 1260, ph = 600, funds = B.funds[team];
+      const team = B.turn, R = ARMY[team], x = 330, y = 136, pw = 1260, ph = 800, funds = B.funds[team];
       c.fillStyle = 'rgba(10,8,14,0.45)'; c.fillRect(0, 0, W, H);
       panel(c, x, y, pw, ph, 0.95, 20);
       gfx.text(c, 'BUILD', x + 40, y + 54, 38, '#ffe9bf', 'left', 'display');
-      gfx.text(c, R.units[m.u.type] + ' on open ground', x + 200, y + 56, 24, '#cfc3b0', 'left', 'ui', 500);
+      gfx.text(c, R.units[m.u.type] + ' on ' + B.tiles[m.u.y * w + m.u.x].T.name.toLowerCase(), x + 200, y + 56, 24, '#cfc3b0', 'left', 'ui', 500);
       gfx.text(c, 'Funds ' + funds + ' cr', x + pw - 40, y + 54, 30, '#ffe2a0', 'right', 'ui', 700);
       m.items.forEach((it, i) => {
-        const Sx = STRUCTS[it.id], yy = y + 104 + i * 118, on = i === m.idx, ok = funds >= Sx.cost;
-        rr(c, x + 30, yy, 560, 108, 12); c.fillStyle = on ? rgba(R.col, 0.28) : 'rgba(255,255,255,0.04)'; c.fill(); if (on) { c.strokeStyle = R.pale; c.lineWidth = 2.5; c.stroke(); }
-        c.globalAlpha = ok ? 1 : 0.45;
-        c.save(); rr(c, x + 32, yy + 2, 136, 104, 10); c.clip(); c.imageSmoothingEnabled = false; structArt(c, it.id, team, x + 100, yy + (it.id === 'redoubt' ? 62 : 78), 2, team ? Math.PI : 0); c.restore();
-        gfx.text(c, it.id === 'tower' ? R.units.tower : Sx.label, x + 184, yy + 38, 28, '#fff', 'left', 'ui', 700);
-        gfx.text(c, it.id === 'tower' ? Sx.label : it.id === 'depot' ? 'Supply yard' : 'Earthworks', x + 184, yy + 72, 21, '#cfc3b0', 'left', 'ui', 500);
-        gfx.text(c, Sx.cost + ' cr', x + 566, yy + 54, 30, ok ? '#ffe2a0' : '#e08a7a', 'right', 'ui', 700);
+        const Sx = STRUCTS[it.id], yy = y + 100 + i * 92, on = i === m.idx, big = it.id !== 'redoubt' && it.id !== 'tower';
+        rr(c, x + 30, yy, 560, 84, 12); c.fillStyle = on ? rgba(R.col, 0.28) : 'rgba(255,255,255,0.04)'; c.fill(); if (on) { c.strokeStyle = R.pale; c.lineWidth = 2.5; c.stroke(); }
+        c.globalAlpha = it.ok ? 1 : 0.45;
+        c.save(); rr(c, x + 32, yy + 2, 124, 80, 10); c.clip(); c.imageSmoothingEnabled = false; structArt(c, it.id, team, x + 94, yy + (big ? 40 : it.id === 'redoubt' ? 48 : 66), 2, team ? Math.PI : 0); c.restore();
+        gfx.text(c, it.id === 'tower' ? R.units.tower : Sx.label, x + 172, yy + 28, 28, '#fff', 'left', 'ui', 700);
+        gfx.text(c, STRUCT_SUB[it.id], x + 172, yy + 60, 21, '#cfc3b0', 'left', 'ui', 500);
+        gfx.text(c, Sx.cost + ' cr', x + 566, yy + 42, 30, funds >= Sx.cost ? '#ffe2a0' : '#e08a7a', 'right', 'ui', 700);
         c.globalAlpha = 1;
       });
-      const it = m.items[m.idx], Sx = STRUCTS[it.id], px = x + 640;
-      showcase(c, px, y + 104, 580, 250, R, () => structArt(c, it.id, team, px + 290, y + (it.id === 'redoubt' ? 250 : 290), 4, P.t * 0.6));
-      gfx.text(c, it.id === 'tower' ? R.units.tower + '  \u00b7  ' + Sx.label : Sx.label, px, y + 392, 32, R.pale, 'left', 'ui', 700);
-      wrap(c, Sx.role, px, y + 432, 570, 30, 23, '#e9dfcf', 500);
-      if (it.id === 'tower') { const mu = matchups('tower'); gfx.text(c, 'Beats ' + mu.beats, px, y + 466, 22, '#b9e6a0', 'left', 'ui', 500); gfx.text(c, 'Loses to ' + mu.fears, px, y + 496, 22, '#f0a090', 'left', 'ui', 500); }
-      wrap(c, 'The squad starts work now and can do nothing else this turn. The structure stands at the start of your next turn, as long as the squad is still on the tile. If the squad is destroyed first, the site and the money are lost.', x + 40, y + ph - 96, pw - 80, 28, 22, '#ffd9a0', 500);
+      const it = m.items[m.idx], Sx = STRUCTS[it.id], px = x + 640, big = it.id !== 'redoubt' && it.id !== 'tower';
+      showcase(c, px, y + 100, 580, 300, R, () => structArt(c, it.id, team, px + 290, y + (it.id === 'redoubt' ? 270 : big ? 318 : 330), 4, P.t * 0.6));
+      gfx.text(c, it.id === 'tower' ? R.units.tower + '  \u00b7  ' + Sx.label : Sx.label, px, y + 440, 32, R.pale, 'left', 'ui', 700);
+      let ly = y + 480; ly += wrap(c, Sx.role, px, ly, 570, 30, 23, '#e9dfcf', 500) * 30 + 4;
+      if (it.id === 'tower') { const mu = matchups('tower'); gfx.text(c, 'Beats ' + mu.beats, px, ly, 22, '#b9e6a0', 'left', 'ui', 500); gfx.text(c, 'Loses to ' + mu.fears, px, ly + 30, 22, '#f0a090', 'left', 'ui', 500); ly += 64; }
+      else if (TERRAIN[it.id].builds) { ly += wrap(c, 'Turns out ' + TERRAIN[it.id].builds.map(k => R.units[k]).join(', ') + '. Goes up beside a building you own, and can be captured.', px, ly, 570, 30, 22, '#cfc3b0', 500) * 30 + 4; }
+      else if (it.id === 'redoubt') { gfx.text(c, 'Cover 4 for troops, 3 for vehicles.', px, ly, 22, '#cfc3b0', 'left', 'ui', 500); ly += 34; }
+      if (!it.ok) gfx.text(c, it.why, px, ly + 6, 24, '#ff9a7a', 'left', 'ui', 700);
+      wrap(c, 'The engineers start work now and can do nothing else this turn. The structure stands at the start of your next turn, as long as they are still on the tile. If they are destroyed first, the site and the money are lost.', x + 40, y + ph - 96, pw - 80, 28, 22, '#ffd9a0', 500);
     }
     P.result = function () {
       const ov = B.over || { winner: -1, why: 'none' }, win = ov.winner === 0, st = B.stats[0], blds = countBuildings(B, 0);
@@ -2597,7 +3219,7 @@
       if (G.mode === 'battle') { P.update(dt, ctl); if (P.done) finish(); return; }
       P.update(dt, null);
       const nv = nav(ctl, dt), ok = G.lock <= 0;
-      if (G.mode === 'help') { if (ok && (ctl.hit.a || ctl.hit.b)) { G.mode = 'title'; G.lock = 0.15; snd('back'); } return; }
+      if (G.mode === 'help') { helpTurn(ctl, nv); if (ok && (ctl.hit.a || ctl.hit.b)) { G.mode = 'title'; G.lock = 0.15; snd('back'); } return; }
       const list = G.mode === 'title' ? title() : RES;
       if (nv.y) { G.sel = (G.sel + nv.y + list.length) % list.length; snd('tick'); }
       if (G.mode === 'title' && G.sel === 1 && ok && nv.x) { opts.scenes = !opts.scenes; onOpts(); snd('tick'); return; }
@@ -2606,7 +3228,7 @@
       if (G.mode === 'title') {
         if (G.sel === 0) { P.begin(); G.mode = 'battle'; }
         else if (G.sel === 1) { opts.scenes = !opts.scenes; onOpts(); }
-        else if (G.sel === 2) { G.mode = 'help'; G.lock = 0.15; }
+        else if (G.sel === 2) { G.mode = 'help'; G.lock = 0.15; HELP_PAGE = 0; }
         else G.over = true;
       } else if (G.sel === 0) { P = makeScene(0, { auto: [false, true], opts, onOpts }); P.begin(); G.mode = 'battle'; }
       else G.over = true;
@@ -2666,8 +3288,8 @@
       /* a contact sheet: every model at eight yaws */
       sheet(scale, ids) {
         scale = scale || 3;
-        const list = ids || ['c_rifle', 'e_rifle', 'c_heavy', 'e_heavy', 'c_scout', 'e_scout', 'c_tank', 'e_tank', 'c_gun', 'e_gun', 'c_tower', 'e_tower',
-          'town@o0', 'town@o1', 'factory@o0', 'factory@o1', 'hq0', 'hq1', 'depot@o0', 'depot@o1', 'redoubt', 'site', 'tree00', 'tree11', 'tree20', 'tree30', 'ridge0', 'ridge1', 'bridge'];
+        const list = ids || ['c_rifle', 'e_rifle', 'c_heavy', 'e_heavy', 'c_engineer', 'e_engineer', 'c_scout', 'e_scout', 'c_tank', 'e_tank', 'c_gun', 'e_gun', 'c_flak', 'e_flak', 'c_gunship', 'e_gunship', 'c_fighter', 'e_fighter', 'c_tower', 'e_tower',
+          'town@o0', 'town@o1', 'factory@o0', 'factory@o1', 'barracks@o0', 'barracks@o1', 'airfield@o0', 'airfield@o1', 'hq0', 'hq1', 'depot@o0', 'depot@o1', 'redoubt', 'site', 'grass0', 'hill0', 'hill1', 'tree00', 'tree11', 'tree20', 'tree30', 'ridge0', 'ridge1', 'bridge'];
         const cw = 62 * scale + 8, ch = 76 * scale + 8, c = mk(cw * 8 + 170, ch * list.length + 20), x = c.getContext('2d');
         x.imageSmoothingEnabled = false; x.fillStyle = '#66773b'; x.fillRect(0, 0, c.width, c.height);
         list.forEach((id, r) => {
@@ -2675,7 +3297,7 @@
           x.fillStyle = '#fff'; x.font = '700 20px sans-serif'; x.fillText(id, 8, r * ch + 30);
           for (let k = 0; k < 8; k++) {
             const a = k * TAU / 8 + 0.001, sx = 170 + k * cw + cw / 2, sy = r * ch + ch * 0.8;
-            if (pr[0] === 'redoubt' || pr[0] === 'site') { for (let hf = 0; hf < 2; hf++) { const M = model(pr[0] + hf).hull; if (!hf) blitShadow(x, model(pr[0] + 1).hull, yawFrame(a), sx, sy, scale); blit(x, M, V, yawFrame(a), sx, sy, scale); } continue; }
+            if (pr[0] === 'redoubt' || pr[0] === 'site' || pr[0] === 'grass0') { for (let hf = 0; hf < 2; hf++) { const M = model(pr[0] + hf).hull; if (!hf) blitShadow(x, model(pr[0] + 1).hull, yawFrame(a), sx, sy, scale); blit(x, M, V, yawFrame(a), sx, sy, scale); } continue; }
             const m = model(pr[0]);
             blitUnitShadow(x, m, a, a, sx, sy, scale); blitUnit(x, m, V, a, a, sx, sy, scale, 0);
           }
@@ -2695,10 +3317,10 @@
     id: ID, title: 'Pocket Brigades', music: ID, volume: 4, bloom: 0.1,
     voices: ['brigade'],
     genre: 'Turn-based tactics',
-    tagline: 'Two toy armies on a diorama table. Move, fight, capture towns for income, build at your factory, raise defences and take the enemy headquarters.',
+    tagline: 'Two toy armies on a diorama table. Use hills and cover, capture towns for income, build troops, vehicles and aircraft, and take the enemy headquarters.',
     accent: '#7fb4e6', accent2: '#f08a4b',
-    controls: [['Move the cursor', 'stick'], ['Select / confirm', 'A'], ['Cancel', 'B'], ['Next unit', 'X'], ['End turn', 'Y'], ['Previous unit', 'LB'], ['Next unit', 'RB'], ['Fast-forward (hold)', 'RT2']],
-    tips: 'Rifle squads and heavy teams capture buildings and can build a redoubt, a gun tower or a depot on open ground. Field guns hit from two to four tiles away but cannot fire after moving.',
+    controls: [['Move the cursor', 'stick'], ['Select / confirm', 'A'], ['Cancel', 'B'], ['Next unit', 'X'], ['End turn', 'Y'], ['Previous unit / help page', 'LB'], ['Next unit / help page', 'RB'], ['Fast-forward (hold)', 'RT2']],
+    tips: 'Every unit has one enemy it beats and one it should avoid: the How to play pages list them. Shoot from a hill for extra range, shelter in hollows, and remember woods and ridges block a straight shot. Engineers repair, raise defences and build new barracks, factories and airfields next to buildings you own.',
     create
   });
 })();
