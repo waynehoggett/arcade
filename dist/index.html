@@ -6,7 +6,7 @@
 <meta name="description" content="Afterglow Arcade: a full-screen arcade of original games grouped by era, built for a controller, with recorded music, voice and offline play.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#05030f">
-<meta name="ag-build" content="593eadcd2089">
+<meta name="ag-build" content="006758a26cd4">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
 <style data-app>
@@ -29151,7 +29151,8 @@ button.hint:hover { color: var(--text); }
   const { clamp, lerp, TAU, damp, smooth } = AG.u;
   const gfx = AG.gfx, fx = AG.fx, sfx = AG.sfx, W = AG.W, H = AG.H;
   const ID = 'brigade';
-  const TILE = 24, S = 4, SQ = 0.75, YAWS = 48;     // art px per tile, screen px per art px, camera squash, turntable frames
+  const TILE = 24, SQ = 0.75, YAWS = 48;            // art px per tile, camera squash, turntable frames
+  let S = 4;                                        // screen px per art px: 4 normally, 3 when the table is side-on and would not fit
 
   /* ====================================================================================================
      RULES DATA
@@ -29171,7 +29172,7 @@ button.hint:hover { color: var(--text); }
     factory: { name: 'Factory', cover: 3, cost: ALL1, building: true, income: 100, builds: true },
     hq:      { name: 'Headquarters', cover: 4, cost: ALL1, building: true, income: 100, hq: true }
   };
-  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40 };
+  const RULES = { capture: 20, luckLo: 0.95, luckHi: 1.1, dayLimit: 40, openingPay: 0.5 };
   const ARMY = [
     {
       id: 'cobalt', name: 'Cobalt Accord', short: 'Cobalt', col: '#7fb4e6', deep: '#2c4a6e', pale: '#cfe6ff', face: 0,
@@ -29458,18 +29459,21 @@ button.hint:hover { color: var(--text); }
   /* ====================================================================================================
      THE MODELS. Units face +x. Two-part units keep the turret in its own grid, centred on its pivot.
      ==================================================================================================== */
-  /* a little figure, 2x2 in plan and seven or eight slices tall, facing +x */
+  /* a little figure, 2x2 in plan, facing +x. Kept slim and banded (dark legs, coat, bare face,
+     pale helmet) and seven slices tall, so that a squad still reads as separate soldiers once the stack is turned and outlined. */
   function figure(v, x, y, z, coat, helm, o) {
     o = o || {};
-    v.box(x, y, z, x + 1, y + 1, z + 1, 'boot');
+    v.box(x, y, z, x + 1, y + 1, z, 'boot');
+    v.box(x, y, z + 1, x, y + 1, z + 1, o.legs || 'boot');             // legs, one voxel deep so the feet stick out
     v.box(x, y, z + 2, x + 1, y + 1, z + 4, coat);
-    v.box(x, y - 1, z + 3, x + 1, y + 2, z + 4, coat);               // shoulders and arms
-    v.box(x, y - 1, z + 2, x + 1, y - 1, z + 2, 'skin'); v.box(x, y + 2, z + 2, x + 1, y + 2, z + 2, 'skin');   // hands
-    v.box(x, y, z + 5, x + 1, y + 1, z + 6, helm);
-    v.box(x + 1, y, z + 5, x + 1, y + 1, z + 5, 'skin');             // face
-    if (o.pack) v.box(x - 1, y, z + 2, x - 1, y + 1, z + 4, o.pack);
-    if (o.gun) v.box(x + 1, y + 2, z + 3, x + 1 + o.gun, y + 2, z + 3, 'gun');
-    if (o.brim) { v.box(x - 1, y - 1, z + 6, x + 2, y + 2, z + 6, helm); v.box(x, y, z + 7, x + 1, y + 1, z + 7, o.brim); }
+    v.box(x, y - 1, z + 3, x, y - 1, z + 4, coat); v.box(x, y + 2, z + 3, x, y + 2, z + 4, coat);    // thin arms
+    v.set(x + 1, y - 1, z + 3, 'skin'); v.set(x + 1, y + 2, z + 3, 'skin');                           // hands
+    if (o.belt) v.box(x, y, z + 2, x + 1, y + 1, z + 2, o.belt);
+    v.box(x, y, z + 5, x + 1, y + 1, z + 5, 'skin');                   // head
+    v.box(x, y, z + 6, x + 1, y + 1, z + 6, helm);
+    if (o.pack) v.box(x - 1, y, z + 3, x - 1, y + 1, z + 4, o.pack);
+    if (o.gun) v.box(x + 1, y + 2, z + 4, x + 1 + o.gun, y + 2, z + 4, 'gun');
+    if (o.brim) { v.box(x - 1, y - 1, z + 6, x + 2, y + 2, z + 6, helm); v.box(x, y, z + 7, x + 1, y + 1, z + 7, o.brim); }     // a wide hat with a crown
     if (o.stripe) v.box(x, y, z + 6, x + 1, y, z + 6, o.stripe);
   }
   function stand(v, cx, cy, rx, ry, rim) { v.ell(cx, cy, 0, rx, ry, 0.9, rim); v.ell(cx, cy, 0, rx - 1.3, ry - 1.3, 0.9, 'base'); }
@@ -29483,12 +29487,12 @@ button.hint:hover { color: var(--text); }
   const BUILD = {
     /* ---------- Cobalt Accord: crisp plate, long guns, aerials and dishes ---------- */
     c_rifle() {
-      const v = new Vox(16, 14, 11);
+      const v = new Vox(16, 14, 12);
       stand(v, 7.5, 6.5, 7.6, 6.6, 'c1');
-      figure(v, 10, 6, 1, 'cu', 'c3', { gun: 3, stripe: 'c4' });
-      figure(v, 5, 2, 1, 'cu', 'c3', { gun: 2 });
-      figure(v, 5, 10, 1, 'cu', 'c3', { gun: 2, pack: 'c2' });
-      v.box(4, 10, 5, 4, 11, 9, 'gun'); v.box(4, 10, 10, 4, 11, 10, 'ce');        // the radio aerial
+      figure(v, 10, 6, 1, 'c1', 'c4', { gun: 3, stripe: 'ce', legs: 'c2' });
+      figure(v, 4, 2, 1, 'c1', 'c4', { gun: 2, legs: 'c2' });
+      figure(v, 4, 10, 1, 'c1', 'c4', { gun: 2, pack: 'steel', legs: 'c2' });
+      v.box(3, 11, 5, 3, 11, 10, 'gun'); v.set(3, 11, 11, 'ce');                   // the radio aerial
       return { hull: makeModel(v), muz: [6, 5], top: 9 };
     },
     c_heavy() {
@@ -29497,8 +29501,8 @@ button.hint:hover { color: var(--text); }
       v.box(9, 6, 1, 10, 7, 3, 'gun'); v.set(8, 5, 1, 'gun'); v.set(11, 5, 1, 'gun'); v.set(8, 8, 1, 'gun'); v.set(11, 8, 1, 'gun');   // tripod
       v.box(5, 6, 4, 15, 7, 5, 'c3'); v.box(13, 6, 4, 14, 7, 5, 'c4'); v.box(15, 6, 4, 15, 7, 5, 'ce'); v.box(4, 5, 3, 5, 8, 6, 'gun');   // launch tube
       v.box(8, 5, 6, 9, 5, 6, 'cg');
-      figure(v, 2, 6, 1, 'cu', 'c3', { stripe: 'c4' });
-      figure(v, 7, 10, 1, 'cu', 'c3', { pack: 'c2' });
+      figure(v, 2, 6, 1, 'c1', 'c4', { stripe: 'ce', legs: 'c2' });
+      figure(v, 7, 10, 1, 'c1', 'c4', { pack: 'steel', legs: 'c2' });
       v.box(11, 10, 1, 13, 12, 2, 'c2'); v.box(11, 11, 3, 13, 11, 3, 'c4');
       return { hull: makeModel(v), muz: [8, 6], top: 8 };
     },
@@ -29555,9 +29559,9 @@ button.hint:hover { color: var(--text); }
     e_rifle() {
       const v = new Vox(16, 14, 12);
       stand(v, 7.5, 6.5, 7.6, 6.6, 'e1');
-      figure(v, 8, 2, 1, 'eu', 'e3', { gun: 2, brim: 'e3' });
-      figure(v, 9, 6, 1, 'eu', 'e3', { gun: 3, brim: 'e4' });
-      figure(v, 8, 10, 1, 'eu', 'e3', { brim: 'e3', pack: 'e2' });
+      figure(v, 8, 2, 1, 'e1', 'e3', { gun: 2, brim: 'e4', legs: 'e2' });
+      figure(v, 10, 6, 1, 'e1', 'e3', { gun: 3, brim: 'e4', legs: 'e2' });
+      figure(v, 8, 10, 1, 'e1', 'e3', { brim: 'e4', pack: 'woodD', legs: 'e2' });
       v.box(4, 6, 1, 5, 7, 10, 'woodD'); v.box(2, 6, 8, 3, 7, 10, 'e1'); v.box(1, 6, 9, 1, 7, 10, 'e3'); v.box(4, 6, 11, 5, 7, 11, 'e3');   // the gang's pennant
       return { hull: makeModel(v), muz: [6, 5], top: 11 };
     },
@@ -29570,8 +29574,8 @@ button.hint:hover { color: var(--text); }
       v.set(7, 3, 6, 'e3'); v.set(7, 10, 6, 'e3'); v.set(7, 3, 3, 'e3'); v.set(7, 10, 3, 'e3');
       v.rod('x', 6, 13, 6.5, 4.5, 1.6, 'e3'); v.rod('x', 9, 9, 6.5, 4.5, 2.3, 'eo'); v.rod('x', 11, 11, 6.5, 4.5, 2.3, 'eo');                  // the rivet cannon
       v.rod('x', 14, 14, 6.5, 4.5, 1.6, 'soot'); v.box(14, 6, 4, 14, 7, 5, 'ee');
-      figure(v, 3, 3, 1, 'eu', 'e3', { brim: 'e3' });
-      figure(v, 3, 9, 1, 'eu', 'e3', { brim: 'e4', pack: 'e2' });
+      figure(v, 3, 3, 1, 'e1', 'e3', { brim: 'e4', legs: 'e2' });
+      figure(v, 3, 9, 1, 'e1', 'e3', { brim: 'e4', pack: 'woodD', legs: 'e2' });
       return { hull: makeModel(v), muz: [7, 5], top: 9 };
     },
     e_scout() {
@@ -29761,7 +29765,7 @@ button.hint:hover { color: var(--text); }
     const map = MAPS[mi], w = map.rows[0].length, h = map.rows.length, set = demo && map.demo ? map.demo : map;
     const B = {
       mi, map, w, h, tiles: [], occ: new Array(w * h).fill(null), units: [], day: set.day || 1, turn: 0, funds: set.funds.slice(), over: null, uid: 1,
-      stats: [{ lost: 0, kills: 0, built: 0 }, { lost: 0, kills: 0, built: 0 }], hq: [null, null], fields: {}, dayLimit: map.dayLimit || RULES.dayLimit
+      stats: [{ lost: 0, kills: 0, built: 0 }, { lost: 0, kills: 0, built: 0 }], hq: [null, null], fields: {}, dayLimit: map.dayLimit || RULES.dayLimit, opening: !(demo && map.demo)
     };
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const L = LEGEND[map.rows[y][x]] || LEGEND['.'], t = { x, y, n: y * w + x, t: L[0], T: TERRAIN[L[0]], owner: L.length > 1 ? L[1] : -1, cap: RULES.capture, by: 0, flash: 0 };
@@ -29880,14 +29884,17 @@ button.hint:hover { color: var(--text); }
     return startTurn(B);
   }
   function startTurn(B) {
-    const team = B.turn, inc = income(B, team), healed = [];
+    const team = B.turn, healed = [];
+    let inc = income(B, team), half = false;
+    // moving first is worth a lot, so the army that opens the battle is paid half on the first day
+    if (B.opening) { B.opening = false; inc = Math.floor(inc * RULES.openingPay / 100) * 100; half = true; }
     B.funds[team] += inc;
     for (const u of B.units) if (u.team === team) {
       u.ready = true;
       const t = B.tiles[u.y * B.w + u.x];
       if (t.T.repair && t.owner === team && u.hp < 100) { u.hp = Math.min(100, (strength(u.hp) + t.T.repair) * 10); healed.push(u); }
     }
-    return { team, inc, healed };
+    return { team, inc, healed, half };
   }
 
   /* ====================================================================================================
@@ -30167,7 +30174,7 @@ button.hint:hover { color: var(--text); }
   const HELP_RULES = [
     'Move each unit once a turn, then attack, capture or wait. The forecast shows damage before you confirm.',
     'Rifle squads and heavy teams capture: stand on a town, factory or headquarters and choose Capture. It takes two turns at full strength; leaving resets it.',
-    'Every building you hold pays 100 credits a turn. Build new units at your factory while its tile is empty.',
+    'Every building you hold pays 100 credits a turn. Build new units at your factory while its tile is empty. The army that moves first is paid half on day 1.',
     'Woods, towns and ridges give cover. Roads are fast. Only troops on foot can climb ridges. Your own towns repair the unit standing on them.',
     'Win by capturing the enemy headquarters or destroying every enemy unit.'
   ];
@@ -30194,8 +30201,9 @@ button.hint:hover { color: var(--text); }
     o = o || {};
     backdrop();
     const B = makeBattle(mi, !!o.demo), G = paintGround(B), props = makeProps(B), w = B.w, h = B.h, N = w * h;
-    const seq = [], ghosts = [], parts = [], shots = [], pops = [], items = [], pool = [], nav = makeNav();
-    const cam = { x: G.mw / 2, y: G.mh / 2, yaw: 0, q: 0, from: 0, k: 1, c: 1, s: 0, panx: 0, pany: 0, hold: false };
+    const seq = [], ghosts = [], parts = [], shots = [], pops = [], wrecks = [], items = [], pool = [], nav = makeNav();
+    const cam = { x: G.mw / 2, y: G.mh / 2, yaw: 0, q: 0, from: 0, k: 1, c: 1, s: 0, panx: 0, pany: 0, hold: false, z0: 4, z1: 4 };
+    S = 4;
     const cur = { x: B.hq[0].x, y: B.hq[0].y, vx: B.hq[0].x, vy: B.hq[0].y };
     const P = { B, cam, cur, seq, auto: o.auto || [false, true], t: 0, mode: 'idle', sel: null, menu: null, insp: null, banner: null, done: false, started: false, quiet: !!o.demo, fast: false, help: false, focus: null, note: '', noteT: 0, smokeT: 0 };
     let ai = { built: false }, PX = 0, PY = 0;
@@ -30280,11 +30288,25 @@ button.hint:hover { color: var(--text); }
     function boom(u) {
       const gi = ghosts.indexOf(u); if (gi >= 0) ghosts.splice(gi, 1);
       const m = unitModel(u.team, u.type), ax = u.vx * TILE + 12, ay = u.vy * TILE + 12;
+      // the stack comes apart: every slice is thrown up and outwards on its own, tumbles down and lies on the table for a moment
+      {
+        const hk = yawFrame(u.face + cam.yaw), hq = hk * TAU / YAWS, out = rnd(0, TAU);
+        for (const M of m.tur ? [m.hull, m.tur] : [m.hull]) {
+          const isT = M === m.tur, st = sliceStrip(M, VAR.n, isT ? yawFrame(u.tf + cam.yaw) : hk), sl = [];
+          let px = 0, py = 0, pz = 0;
+          if (isT) { const p = m.piv; px = p[0] * Math.cos(hq) - p[1] * Math.sin(hq); py = p[0] * Math.sin(hq) + p[1] * Math.cos(hq); pz = p[2]; }
+          for (let z = 0; z < st.n; z++) {
+            const an = out + z * 2.4 + rnd(-0.5, 0.5), sp = (isT ? 11 : 5) + z * 1.5 + rnd(0, 6);
+            sl.push({ x: 0, y: 0, h: z + pz + u.lz, vx: Math.cos(an) * sp, vy: Math.sin(an) * sp, vz: (isT ? 70 : 42) + z * 7 + rnd(0, 26), down: false, d: z * 0.012 });
+          }
+          wrecks.push({ M, st, x: ax, y: ay, px, py, sl, t: 0, life: 1.7 });
+        }
+      }
       for (const M of m.tur ? [m.hull, m.tur] : [m.hull]) {
         const v = M.v, a = M === m.tur ? u.tf : u.face, ca = Math.cos(a), sa = Math.sin(a);
         for (let z = 0; z < v.h; z++) for (let y = 0; y < v.l; y++) for (let x = 0; x < v.w; x++) {
           const i = (z * v.l + y) * v.w + x, cc = v.d[i];
-          if (!cc || hash2(i, u.id) > 0.11) continue;
+          if (!cc || hash2(i, u.id) > 0.05) continue;
           const lx = x - (v.w - 1) / 2, ly = y - (v.l - 1) / 2, ox = lx * ca - ly * sa, oy = lx * sa + ly * ca, sp = rnd(2.5, 6);
           parts.push({ kind: 0, x: ax + ox, y: ay + oy, z: z + M.zb + u.lz, vx: ox * sp + rnd(-14, 14), vy: oy * sp + rnd(-14, 14), vz: rnd(34, 80) + z * 4, t: 0, life: rnd(0.8, 1.5), c1: css32(TONE[cc * 4 + 3]), c2: css32(TONE[cc * 4 + 1]), size: hash2(i, 3) < 0.35 ? 2 : 1 });
         }
@@ -30313,7 +30335,7 @@ button.hint:hover { color: var(--text); }
     function turnBanner(info) {
       seq.push({
         dur: P.quiet ? 0.8 : 1.7, on() {
-          P.banner = { team: info.team, day: B.day, inc: info.inc, k: 0 }; P.focus = null;
+          P.banner = { team: info.team, day: B.day, inc: info.inc, half: info.half, k: 0 }; P.focus = null;
           for (const u of B.units) u.dim = false;
           for (const u of info.healed) { u.shp = u.hp; pop(u, '+' + TERRAIN.town.repair, '#a8e6a0'); }
           snd(info.team === 0 ? 'start' : 'alarm');
@@ -30339,7 +30361,14 @@ button.hint:hover { color: var(--text); }
       seq.push({ dur: 0.1 });
     }
     P.begin = function () { if (P.started) return; P.started = true; turnBanner(startTurn(B)); };
-    P.turn = function (d) { cam.q += d; cam.from = cam.yaw; cam.k = 0; };
+    /* the largest whole scale (4, else 3) at which the table fits the screen once it has turned to quarter q */
+    function fitScale(q) {
+      const side = ((q % 2) + 2) % 2, ex = (side ? G.mh : G.mw) / 2 + GM, ey = (side ? G.mw : G.mh) / 2 + GM;
+      for (const z of [4, 3]) if (ex + 8 <= W / (2 * z) && ey + 6 <= H / (2 * z * SQ)) return z;
+      return 4;
+    }
+    P.fit = fitScale;
+    P.turn = function (d) { cam.q += d; cam.from = cam.yaw; cam.k = 0; cam.z0 = S; cam.z1 = fitScale(cam.q); };
 
     /* ---------- the player's hand ---------- */
     function rangeOf(u) {       // where a unit can stop, and what it could hit from there
@@ -30469,7 +30498,7 @@ button.hint:hover { color: var(--text); }
         if (Math.abs(ctl.rx) + Math.abs(ctl.ry) > 0.1) { cam.panx = clamp(cam.panx + ctl.rx * 220 * dt, -110, 110); cam.pany = clamp(cam.pany + ctl.ry * 220 * dt, -110, 110); cam.hold = true; }
       }
       if (!cam.hold) { cam.panx = damp(cam.panx, 0, 6, dt); cam.pany = damp(cam.pany, 0, 6, dt); }
-      if (cam.k < 1) { cam.k = Math.min(1, cam.k + dt / 0.5); const e = cam.k; cam.yaw = lerp(cam.from, cam.q * TAU / 4, e * e * e * (e * (e * 6 - 15) + 10)); }
+      if (cam.k < 1) { cam.k = Math.min(1, cam.k + dt / 0.5); const e = cam.k, sm = e * e * e * (e * (e * 6 - 15) + 10); cam.yaw = lerp(cam.from, cam.q * TAU / 4, sm); S = cam.k >= 1 ? cam.z1 : lerp(cam.z0, cam.z1, sm); }
       cam.c = Math.cos(cam.yaw); cam.s = Math.sin(cam.yaw);
       runSeq(dt * quick);
       if (B.over && !P.ending) { P.ending = true; P.sel = null; P.menu = null; P.insp = null; P.mode = 'idle'; seq.push({ dur: 1.5, off() { P.done = true; } }); }
@@ -30493,10 +30522,19 @@ button.hint:hover { color: var(--text); }
         const f = P.focus && (P.auto[B.turn] || seq.length) ? P.focus : cur, fx2 = f.vx * TILE + 12, fy2 = f.vy * TILE + 12, c = cam.c, s = cam.s, hw = G.mw / 2, hh = G.mh / 2;
         const ex = Math.abs(hw * c) + Math.abs(hh * s) + GM, ey = Math.abs(hw * s) + Math.abs(hh * c) + GM, vw = W / (2 * S), vh = H / (2 * S * SQ);
         const rx = (fx2 - hw) * c - (fy2 - hh) * s, ry = (fx2 - hw) * s + (fy2 - hh) * c;
-        const tx = (ex + 8 <= vw ? 0 : clamp(rx, -(ex + 8 - vw), ex + 8 - vw)) + cam.panx, ty = (ey + 20 <= vh ? 0 : clamp(ry, -(ey + 30 - vh), ey + 14 - vh)) + cam.pany;
+        const tx = (ex + 8 <= vw ? 0 : clamp(rx, -(ex + 8 - vw), ex + 8 - vw)) + cam.panx, ty = (ey + 6 <= vh ? 0 : clamp(ry, -(ey + 30 - vh), ey + 14 - vh)) + cam.pany;
         cam.x = damp(cam.x, hw + tx * c + ty * s, 6, dt); cam.y = damp(cam.y, hh - tx * s + ty * c, 6, dt);
       }
       // effects
+      for (let i = wrecks.length - 1; i >= 0; i--) {
+        const wk = wrecks[i]; wk.t += dt;
+        if (wk.t >= wk.life) { wrecks.splice(i, 1); continue; }
+        for (const q of wk.sl) {
+          if (q.down || wk.t < q.d) continue;
+          q.x += q.vx * dt; q.y += q.vy * dt; q.h += q.vz * dt; q.vz -= 230 * dt;
+          if (q.h <= 0) { q.h = 0; if (q.vz < -60) { q.vz = -q.vz * 0.3; q.vx *= 0.5; q.vy *= 0.5; } else q.down = true; }
+        }
+      }
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i]; p.t += dt;
         if (p.t < 0) continue;
@@ -30628,7 +30666,19 @@ button.hint:hover { color: var(--text); }
         for (let i = 0; i < 4; i++) { const wv = Math.round(Math.sin(P.t * 5 - i * 0.9 + p.x) * 2); c.fillStyle = '#1c161e'; c.fillRect(fx2 + 1 + i * 6, fy - 38 + wv, 8, 18); c.fillStyle = i % 2 ? A.col : A.pale; c.fillRect(fx2 + 3 + i * 6, fy - 36 + wv, 6, 14); c.fillStyle = A.deep; c.fillRect(fx2 + 3 + i * 6, fy - 26 + wv, 6, 4); }
       }
     }
+    function drawWrecks(c) {
+      for (const wk of wrecks) {
+        const M = wk.M, st = wk.st, left = wk.life - wk.t;
+        if (left < 0.45 && ((wk.t * 24) | 0) % 2) continue;            // blink away
+        for (let z = 0; z < st.n; z++) {
+          const q = wk.sl[z];
+          proj(wk.x + q.x, wk.y + q.y);
+          c.drawImage(st.c, 0, z * st.sh, M.cw, st.sh, Math.round(PX + wk.px * S - (M.ocx + 0.5) * S), Math.round(PY + wk.py * SQ * S - (q.h + M.ry + 0.5) * S), M.cw * S, st.sh * S);
+        }
+      }
+    }
     function drawParts(c) {
+      drawWrecks(c);
       for (const p of parts) {
         if (p.t < 0) continue;
         proj(p.x, p.y); const X = PX, Y = PY - p.z * S, k = p.t / p.life;
@@ -30659,7 +30709,7 @@ button.hint:hover { color: var(--text); }
       let n = 0;
       const put = (key, kind, ref, x, y) => { let it = pool[n]; if (!it) it = pool[n] = { key: 0, kind: 0, ref: null, x: 0, y: 0 }; it.key = key; it.kind = kind; it.ref = ref; it.x = x; it.y = y; n++; };
       for (const p of props) { proj(p.x, p.y); if (PX < -160 || PX > W + 160 || PY < -80 || PY > H + 320) continue; const y = PY - (p.bld ? 6 : 0); put(y + p.bias, 0, p, PX, y); }
-      for (let g = 0; g < 2; g++) for (const u of g ? ghosts : B.units) { proj(u.vx * TILE + 12, u.vy * TILE + 12); const y = PY + u.bo * 20; put(y + 1, 1, u, PX, y); }
+      for (let g = 0; g < 2; g++) for (const u of g ? ghosts : B.units) { proj(u.vx * TILE + 12, u.vy * TILE + 12); const y = PY + u.bo * 5 * S; put(y + 1, 1, u, PX, y); }
       items.length = 0; for (let i = 0; i < n; i++) items.push(pool[i]);
       items.sort((a, b) => a.key - b.key);
       for (const it of items) {
@@ -30677,7 +30727,7 @@ button.hint:hover { color: var(--text); }
       if (P.hudOn && human() && P.started && !B.over && !seq.length && !P.menu) {
         proj(cur.vx * TILE + 12, cur.vy * TILE + 12);
         const t = B.tiles[cur.y * w + cur.x], o = B.occ[cur.y * w + cur.x], top = o ? unitModel(o.team, o.type).top + (t.T.lift || 0) + (t.T.building ? 0 : 0) : t.T.building ? (t.T.hq ? 25 : 17) : t.t === 'woods' ? 15 : t.t === 'ridge' ? 9 : 2;
-        const X = Math.round(PX), Y = Math.round(PY + (o && t.T.building ? 20 : 0) - (top + 5) * S - Math.abs(Math.sin(P.t * 4)) * 8);
+        const X = Math.round(PX), Y = Math.round(PY + (o && t.T.building ? 5 * S : 0) - (top + 5) * S - Math.abs(Math.sin(P.t * 4)) * 8);
         c.fillStyle = 'rgba(30,18,22,0.95)'; c.beginPath(); c.moveTo(X - 15, Y - 19); c.lineTo(X + 15, Y - 19); c.lineTo(X, Y + 3); c.closePath(); c.fill();
         c.fillStyle = P.mode === 'target' ? '#ff9a7a' : '#fff2c4'; c.beginPath(); c.moveTo(X - 10, Y - 16); c.lineTo(X + 10, Y - 16); c.lineTo(X, Y - 2); c.closePath(); c.fill();
       }
@@ -30730,7 +30780,7 @@ button.hint:hover { color: var(--text); }
         c.globalAlpha = a; c.fillStyle = 'rgba(16,12,18,0.86)'; c.fillRect(0, 380, W, 190); c.fillStyle = R.col; c.fillRect(0, 380, W, 6); c.fillRect(0, 564, W, 6);
         gfx.text(c, 'DAY ' + b.day, W / 2 - 40 - slide, 446, 76, '#fff3d6', 'right', 'display');
         gfx.text(c, R.name, W / 2 + 20 + slide, 432, 44, R.pale, 'left', 'ui', 700);
-        gfx.text(c, 'Income +' + Math.round(b.inc * clamp((k - 0.15) / 0.45, 0, 1)) + ' cr', W / 2 + 20 + slide, 482, 30, '#ffe2a0', 'left', 'ui', 700);
+        gfx.text(c, 'Income +' + Math.round(b.inc * clamp((k - 0.15) / 0.45, 0, 1)) + ' cr' + (b.half ? '  (half pay for moving first)' : ''), W / 2 + 20 + slide, 482, 30, '#ffe2a0', 'left', 'ui', 700);
         gfx.text(c, b.team === 0 && me ? 'Your orders' : P.auto[b.team] && !P.auto[1 - b.team] ? 'The enemy is moving' : '', W / 2, 536, 24, '#cfc3b0', 'center', 'ui', 500);
         c.globalAlpha = 1;
       }
@@ -30910,7 +30960,7 @@ button.hint:hover { color: var(--text); }
       get scene() { return P; }, get B() { return P.B; }, get mode() { return G.mode; },
       auto(a, b) { P.auto[0] = !!a; P.auto[1] = !!b; }, fast(on) { P.fast = !!on; },
       simulate(n) { const out = []; for (let i = 0; i < (n || 1); i++) out.push(simulate(0, false)); return out; },
-      yaw(q) { P.cam.q = q; P.cam.yaw = P.cam.from = q * TAU / 4; P.cam.k = 1; },
+      yaw(q) { P.cam.q = q; P.cam.yaw = P.cam.from = q * TAU / 4; P.cam.k = 1; S = P.cam.z0 = P.cam.z1 = P.fit(q); }, get scale() { return S; },
       spawn(team, type, x, y, str) { return addUnit(P.B, team, type, x, y, (str || 10) * 10, true); },
       kill(u) { removeUnit(P.B, u); checkOver(P.B); },
       win(team) { P.B.over = { winner: team, why: 'hq' }; },
