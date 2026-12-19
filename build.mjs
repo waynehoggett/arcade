@@ -19,7 +19,7 @@ const scripts = [
   'js/games/comet-lancer.js', 'js/games/prism-drop.js',
   'js/games/brinebound.js', 'js/games/apex-drift.js', 'js/games/skyline-dash.js',
   'js/games/halcyon-rift.js', 'js/games/vesper-patrol.js', 'js/games/quokka-trail.js', 'js/games/farstar.js',
-  'js/games/beatline.js',
+  'js/games/beatline.js', 'js/games/pocket-brigades.js',
   'js/games/grove-wardens.js', 'js/games/magma-lift.js',
   'js/shell.js'
 ].filter(f => existsSync(src(f)));
